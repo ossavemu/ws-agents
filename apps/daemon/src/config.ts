@@ -1,3 +1,4 @@
+import type { MediaConfig } from './agent/media.ts'
 import { fromRoot, requireEnv } from '@ws-agents/core/env'
 
 export type LlmConfig = {
@@ -17,6 +18,7 @@ export type Config = {
   databaseAuthToken: string | undefined
   publicAppUrl: string
   llm: LlmConfig
+  media: MediaConfig
   /** Messages a customer sends within this window are answered together. */
   debounceMs: number
   /** Past messages sent to the model with each reply. */
@@ -30,15 +32,35 @@ function intFrom(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
+/**
+ * Free OpenRouter models, best first. Checked on 2026-12-15 against shop questions: the
+ * first one said "no tengo ese dato" instead of guessing, in under a second.
+ */
+export const DEFAULT_MODELS = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-31b-it:free',
+  'z-ai/glm-5.3:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
+] as const
+
+/** OpenRouter's router across its free models. */
+export const FREE_ROUTER = 'openrouter/free'
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const secret = requireEnv('DAEMON_SECRET')
   if (secret.length < 32) {
     throw new Error('DAEMON_SECRET must be at least 32 characters.')
   }
-  const models = (env.LLM_MODELS ?? '')
+  const listed = (env.LLM_MODELS ?? '')
     .split(',')
     .map((model) => model.trim())
     .filter(Boolean)
+  const models = listed.length > 0 ? listed : [...DEFAULT_MODELS]
+  // OpenRouter's own free router picks any free model that is up: the last resort.
+  if (env.LLM_BASE_URL?.includes('openrouter.ai') !== false && !models.includes(FREE_ROUTER)) {
+    models.push(FREE_ROUTER)
+  }
   return {
     port: intFrom(env.DAEMON_PORT, 4010),
     host: env.DAEMON_HOST ?? '127.0.0.1',
@@ -50,8 +72,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     llm: {
       baseUrl: (env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(/\/$/, ''),
       apiKey: env.LLM_API_KEY ?? '',
-      models: models.length > 0 ? models : ['z-ai/glm-5.3:free'],
+      models,
       timeoutMs: intFrom(env.LLM_TIMEOUT_MS, 45_000),
+    },
+    media: {
+      googleApiKey: env.GOOGLE_API_KEY ?? '',
+      googleModel: env.GOOGLE_MODEL || 'gemini-flash-latest',
+      deepgramApiKey: env.DEEPGRAM_API_KEY ?? '',
+      perBusinessDaily: intFrom(env.MEDIA_DAILY_PER_BUSINESS, 30),
+      totalDaily: intFrom(env.MEDIA_DAILY_TOTAL, 200),
+      timeoutMs: 60_000,
     },
     debounceMs: intFrom(env.REPLY_DEBOUNCE_MS, 3_000),
     historyLimit: intFrom(env.HISTORY_LIMIT, 16),

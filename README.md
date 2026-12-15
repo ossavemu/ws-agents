@@ -1,9 +1,18 @@
 # ws-agents (Clientfy)
 
 A WhatsApp assistant for small shops. The shopkeeper signs up, links their WhatsApp
-with a QR or an 8-character code, and an AI assistant answers their customers, takes
-bookings and hands the chat back when the owner replies. Customers can also book from
-a public page, like a small Calendly.
+with a QR or an 8-character code, and an AI assistant answers their customers:
+
+- answers questions from the shop's own data (prices, hours, address) and says so when
+  it does not know, instead of guessing;
+- books, moves and cancels appointments inside the chat, checked against the real agenda;
+- hands the chat to the owner (and tells them on WhatsApp) when a customer complains or
+  asks for a person, and goes quiet when the owner replies from their phone;
+- understands voice notes (Deepgram) and photos or PDFs (Google Gemini), when those keys
+  are set.
+
+Customers can also book from a public page, like a small Calendly, and the owner can
+try the assistant from the app before linking WhatsApp ("Probar asistente").
 
 The UI is in Spanish, mobile first, in the style of Apple's Human Interface Guidelines.
 
@@ -42,31 +51,32 @@ pnpm dev
 - Daemon: <http://127.0.0.1:4010>, bound to localhost only.
 
 Without `LLM_API_KEY` everything works except the assistant's answers: it sends a
-short holding reply instead.
+short holding reply instead. Check the keys you set with
+`pnpm --filter @ws-agents/daemon keys:check` (prints OK or FAIL, never the keys).
 
 ## Scripts
 
-| Command | What it does |
-| --- | --- |
-| `pnpm dev` | Daemon and web together, with reload |
-| `pnpm check` | Lint, format check, typecheck, tests, build: run before every push |
-| `pnpm lint` / `pnpm format` | oxlint and oxfmt |
-| `pnpm db:generate` | New migration after changing `packages/core/src/schema.ts` |
-| `pnpm db:migrate` | Apply migrations to `DATABASE_URL` |
+| Command                     | What it does                                                       |
+| --------------------------- | ------------------------------------------------------------------ |
+| `pnpm dev`                  | Daemon and web together, with reload                               |
+| `pnpm check`                | Lint, format check, typecheck, tests, build: run before every push |
+| `pnpm lint` / `pnpm format` | oxlint and oxfmt                                                   |
+| `pnpm db:generate`          | New migration after changing `packages/core/src/schema.ts`         |
+| `pnpm db:migrate`           | Apply migrations to `DATABASE_URL`                                 |
 
 ## Configuration
 
 All settings live in one `.env` at the repo root; `.env.example` lists them. The
 important ones:
 
-| Variable | Used by | Notes |
-| --- | --- | --- |
-| `DATABASE_URL`, `DATABASE_AUTH_TOKEN` | both | `file:data/app.db` locally, `libsql://…` for Turso |
-| `DAEMON_SECRET` | both | Shared bearer secret, 32+ characters |
-| `DAEMON_URL` | web | Where the web app reaches the daemon |
-| `LLM_API_KEY`, `LLM_MODELS` | daemon | OpenRouter key and a fallback chain of `:free` models |
-| `PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | web | Empty = keyless dev mode |
-| `PUBLIC_APP_URL` | both | Used in booking links the assistant shares |
+| Variable                                           | Used by | Notes                                                 |
+| -------------------------------------------------- | ------- | ----------------------------------------------------- |
+| `DATABASE_URL`, `DATABASE_AUTH_TOKEN`              | both    | `file:data/app.db` locally, `libsql://…` for Turso    |
+| `DAEMON_SECRET`                                    | both    | Shared bearer secret, 32+ characters                  |
+| `DAEMON_URL`                                       | web     | Where the web app reaches the daemon                  |
+| `LLM_API_KEY`, `LLM_MODELS`                        | daemon  | OpenRouter key and a fallback chain of `:free` models |
+| `PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | web     | Empty = keyless dev mode                              |
+| `PUBLIC_APP_URL`                                   | both    | Used in booking links the assistant shares            |
 
 ## Deploying
 

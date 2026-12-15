@@ -1,4 +1,10 @@
-import type { PairingCodeResponse, SendResponse, SessionState } from '@ws-agents/core/daemon-api'
+import type {
+  PairingCodeResponse,
+  SendResponse,
+  SessionState,
+  SimulateRequest,
+  SimulateResponse,
+} from '@ws-agents/core/daemon-api'
 import { daemonRoutes } from '@ws-agents/core/daemon-api'
 import { env } from './server.ts'
 
@@ -62,4 +68,8 @@ export async function trySend(businessId: string, to: string, text: string): Pro
   } catch {
     return false
   }
+}
+
+export async function simulate(businessId: string, request: SimulateRequest): Promise<SimulateResponse> {
+  return json(await daemon(daemonRoutes.simulate(businessId), { method: 'POST', body: JSON.stringify(request) }))
 }

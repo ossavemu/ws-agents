@@ -1,57 +1,52 @@
-import type { Contact } from '@ws-agents/core/schema'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { defaultWindows, zonedToUtc } from '@ws-agents/core/booking'
+import type { Db } from '@ws-agents/core/db'
+import { createDb, migrateDb } from '@ws-agents/core/db'
+import type { Business } from '@ws-agents/core/schema'
+import { appointments, availability, businesses, contacts, messages } from '@ws-agents/core/schema'
+import { eq } from 'drizzle-orm'
 import pino from 'pino'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentStore, Outbox } from '../src/agent/agent.ts'
-import { Agent, dropTrailingCustomer } from '../src/agent/agent.ts'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Outbox } from '../src/agent/agent.ts'
+import { Agent, FALLBACK_REPLY, dropTrailingCustomer } from '../src/agent/agent.ts'
 import type { ChatFn, ChatMessage } from '../src/agent/llm.ts'
+import type { MediaReader } from '../src/agent/media.ts'
+import { Store } from '../src/store.ts'
 import { fakeBusiness } from './fixtures.ts'
 
-const JID = '570000000002@s.whatsapp.net'
+// Synthetic people and shop. Wednesday 2026-12-16, 10:30 in Bogotá.
+const CUSTOMER_PHONE = '570000000002'
+const JID = `${CUSTOMER_PHONE}@s.whatsapp.net`
+const OWNER_JID = '570000000001@s.whatsapp.net'
 const NOW = Date.parse('2026-12-16T15:30:00Z')
+const TZ = 'America/Bogota'
+const THU_9 = zonedToUtc('2026-12-17', 9 * 60, TZ)
+const THU_11 = zonedToUtc('2026-12-17', 11 * 60, TZ)
 
-function setup(business = fakeBusiness()) {
-  const contacts = new Map<string, Contact>()
-  const stored: { author: string; body: string; contactId: string }[] = []
-  const store: AgentStore = {
-    business: async () => business,
-    contact: async (id) => contacts.get(id),
-    upsertContact: async (businessId, jid, phone, pushName) => {
-      const existing = [...contacts.values()].find((contact) => contact.jid === jid)
-      if (existing) {
-        return existing
-      }
-      const contact: Contact = {
-        id: `c${contacts.size + 1}`,
-        businessId,
-        jid,
-        phone,
-        name: '',
-        pushName,
-        notes: '',
-        botPausedUntil: null,
-        lastMessageAt: NOW,
-        createdAt: NOW,
-        updatedAt: NOW,
-      }
-      contacts.set(contact.id, contact)
-      return contact
-    },
-    pauseContact: async (id, until) => {
-      const contact = contacts.get(id)
-      if (contact) {
-        contact.botPausedUntil = until
-      }
-    },
-    addMessage: async (input) => {
-      stored.push({ author: input.author, body: input.body, contactId: input.contactId })
-    },
-    history: async (contactId, limit) =>
-      stored
-        .filter((message) => message.contactId === contactId)
-        .slice(-limit)
-        .map((message) => ({ author: message.author as 'customer', body: message.body })),
-    upcomingSlots: async () => [],
+let dir: string
+let db: Db
+let store: Store
+
+beforeAll(async () => {
+  dir = mkdtempSync(path.join(tmpdir(), 'ws-agents-agent-'))
+  db = createDb(`file:${path.join(dir, 'test.db')}`)
+  await migrateDb(db)
+  store = new Store(db)
+})
+
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+async function setup(patch: Partial<Business> = {}, media?: MediaReader) {
+  for (const table of [messages, appointments, contacts, availability, businesses]) {
+    await db.delete(table)
   }
+  const business = fakeBusiness(patch)
+  await db.insert(businesses).values(business)
+  await db
+    .insert(availability)
+    .values(defaultWindows().map((window, i) => ({ id: `w${i}`, businessId: business.id, ...window })))
   const sent: { jid: string; text: string }[] = []
   const outbox: Outbox = {
     sendText: async (jid, text) => {
@@ -61,87 +56,202 @@ function setup(business = fakeBusiness()) {
     setTyping: async () => undefined,
   }
   const prompts: ChatMessage[][] = []
-  const chat = vi.fn<ChatFn>(async (messages) => {
-    prompts.push(messages)
-    return { text: '**Claro**, tenemos pan.', model: 'test:free' }
+  const replies: string[] = []
+  const chat = vi.fn<ChatFn>(async (prompt) => {
+    prompts.push(prompt)
+    return { text: replies.shift() ?? '**Claro**, tenemos pan.', model: 'test:free' }
   })
   const agent = new Agent({
     businessId: business.id,
     store,
     chat,
+    media,
     outbox,
     options: { publicAppUrl: 'http://localhost:4321', historyLimit: 10, ownerPauseMinutes: 60, debounceMs: 1000 },
     logger: pino({ level: 'silent' }),
-    now: () => NOW,
+    now: () => Date.now(),
   })
-  return { agent, sent, stored, prompts, chat, contacts }
+  /** Customer writes, the debounce passes, the agent answers. */
+  const say = async (value: string) => {
+    await agent.onInbound(text(value))
+    await vi.advanceTimersByTimeAsync(1000)
+  }
+  const toCustomer = () => sent.filter((message) => message.jid === JID).map((message) => message.text)
+  const toOwner = () => sent.filter((message) => message.jid === OWNER_JID).map((message) => message.text)
+  const booked = () => db.select().from(appointments).where(eq(appointments.status, 'booked'))
+  const contact = async () => db.query.contacts.findFirst({ where: eq(contacts.jid, JID) })
+  const authors = async () =>
+    (await db.select({ author: messages.author }).from(messages)).map((message) => message.author)
+  return { agent, sent, prompts, replies, chat, say, toCustomer, toOwner, booked, contact, authors }
+}
+
+const voice = {
+  kind: 'media' as const,
+  media: 'audio' as const,
+  caption: '',
+  mimetype: 'audio/ogg',
+  fileName: '',
+  bytes: 5,
 }
 
 const text = (value: string) => ({
   jid: JID,
-  phone: '570000000002',
+  phone: CUSTOMER_PHONE,
   pushName: 'Ana',
   inbound: { kind: 'text' as const, text: value },
   waId: null,
 })
 
 describe('Agent', () => {
-  beforeEach(() => vi.useFakeTimers())
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(NOW)
+  })
   afterEach(() => vi.useRealTimers())
 
   it('answers several quick messages once, in WhatsApp format', async () => {
-    const { agent, sent, stored, prompts } = setup()
-    await agent.onInbound(text('hola'))
-    await agent.onInbound(text('tienen pan?'))
+    const t = await setup()
+    await t.agent.onInbound(text('hola'))
+    await t.agent.onInbound(text('tienen pan?'))
     await vi.advanceTimersByTimeAsync(1000)
-    expect(sent).toEqual([{ jid: JID, text: '*Claro*, tenemos pan.' }])
-    expect(prompts[0]?.at(-1)).toEqual({ role: 'user', content: 'hola\ntienen pan?' })
+    expect(t.toCustomer()).toEqual(['*Claro*, tenemos pan.'])
+    expect(t.prompts[0]?.at(-1)).toEqual({ role: 'user', content: 'hola\ntienen pan?' })
     // The incoming messages go once, as the last turn, not also in the history.
-    expect(prompts[0]?.filter((message) => message.content.includes('hola'))).toHaveLength(1)
-    expect(stored.map((message) => message.author)).toEqual(['customer', 'customer', 'assistant'])
+    expect(t.prompts[0]?.filter((message) => message.content.includes('hola'))).toHaveLength(1)
+    expect(await t.authors()).toEqual(['customer', 'customer', 'assistant'])
   })
 
   it('stays quiet when the assistant is off', async () => {
-    const { agent, sent, stored } = setup(fakeBusiness({ botEnabled: false }))
-    await agent.onInbound(text('hola'))
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(sent).toEqual([])
-    expect(stored).toHaveLength(1)
+    const t = await setup({ botEnabled: false })
+    await t.say('hola')
+    expect(t.sent).toEqual([])
+    expect(await t.authors()).toEqual(['customer'])
   })
 
   it('lets the owner take over a chat', async () => {
-    const { agent, sent, stored, contacts } = setup()
-    await agent.onOwnerMessage({ jid: JID, phone: '570000000002', text: 'Hola Ana, ya te atiendo', waId: 'owner-1' })
-    expect([...contacts.values()][0]?.botPausedUntil).toBe(NOW + 60 * 60_000)
-    await agent.onInbound(text('gracias'))
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(sent).toEqual([])
-    expect(stored.map((message) => message.author)).toEqual(['owner', 'customer'])
+    const t = await setup()
+    await t.agent.onOwnerMessage({ jid: JID, phone: CUSTOMER_PHONE, text: 'Hola Ana, ya te atiendo', waId: 'o-1' })
+    expect((await t.contact())?.botPausedUntil).toBe(NOW + 60 * 60_000)
+    await t.say('gracias')
+    expect(t.sent).toEqual([])
+    expect(await t.authors()).toEqual(['owner', 'customer'])
   })
 
-  it('does not mistake its own replies for the owner', async () => {
-    const { agent, contacts } = setup()
-    await agent.onInbound(text('hola'))
+  it('does not treat the owner’s personal number as a customer', async () => {
+    const t = await setup()
+    await t.agent.onInbound({ ...text('ok, gracias'), jid: OWNER_JID, phone: '570000000001' })
     await vi.advanceTimersByTimeAsync(1000)
-    await agent.onOwnerMessage({ jid: JID, phone: '', text: '*Claro*, tenemos pan.', waId: 'out-1' })
-    expect([...contacts.values()][0]?.botPausedUntil).toBeNull()
+    expect(t.sent).toEqual([])
+    expect(await t.authors()).toEqual([])
   })
 
   it('sends one holding reply when no model answers', async () => {
-    const { agent, sent, chat } = setup()
-    chat.mockRejectedValue(new Error('all rate limited'))
-    await agent.onInbound(text('hola'))
-    await vi.advanceTimersByTimeAsync(1000)
-    await agent.onInbound(text('hola?'))
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(sent.map((message) => message.text)).toEqual(['Gracias por escribirnos. En un momento te respondemos.'])
+    const t = await setup()
+    t.chat.mockRejectedValue(new Error('all rate limited'))
+    await t.say('hola')
+    await t.say('hola?')
+    expect(t.toCustomer()).toEqual([FALLBACK_REPLY])
   })
 
   it('labels a voice note so the model can ask for text', async () => {
-    const { agent, prompts } = setup()
-    await agent.onInbound({ ...text(''), inbound: { kind: 'media', media: 'audio', caption: '' } })
+    const t = await setup()
+    await t.agent.onInbound({ ...text(''), inbound: voice, download: async () => Buffer.from('audio') })
     await vi.advanceTimersByTimeAsync(1000)
-    expect(prompts[0]?.at(-1)?.content).toBe('[El cliente envió una nota de voz]')
+    expect(t.prompts[0]?.at(-1)?.content).toBe('[El cliente envió una nota de voz]')
+  })
+
+  it('answers what a voice note says when a reader is set up', async () => {
+    const reads: string[] = []
+    const t = await setup({}, async (_businessId, file) => {
+      reads.push(`${file.kind} ${(await file.download()).toString()}`)
+      return '[Nota de voz del cliente]: "¿tienen pan integral?"'
+    })
+    await t.agent.onInbound({ ...text(''), inbound: voice, download: async () => Buffer.from('audio') })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(reads).toEqual(['audio audio'])
+    expect(t.prompts[0]?.at(-1)?.content).toBe('[Nota de voz del cliente]: "¿tienen pan integral?"')
+  })
+
+  it('shows the model the free slots with their dates', async () => {
+    const t = await setup()
+    await t.say('quiero una cita')
+    const system = t.prompts[0]?.[0]?.content ?? ''
+    expect(system).toContain('jueves 17 de diciembre [2026-12-17]: 09:00, 09:30')
+    expect(system).toContain('[[RESERVAR AAAA-MM-DD HH:MM | Nombre]]')
+  })
+
+  it('books a slot the model picked, confirms it and tells the owner', async () => {
+    const t = await setup()
+    t.replies.push('¡Perfecto, Ana!\n[[RESERVAR 2026-12-17 09:00 | Ana Prueba]]')
+    await t.say('el jueves a las 9, soy Ana Prueba')
+    expect(t.toCustomer()).toEqual([
+      '¡Perfecto, Ana!\n\n✅ Listo, tu cita quedó para el *jueves 17 de diciembre, 09:00*.',
+    ])
+    const [row] = await t.booked()
+    expect(row).toMatchObject({ startsAt: THU_9, customerName: 'Ana Prueba', source: 'assistant' })
+    expect(row?.customerPhone).toBe(CUSTOMER_PHONE)
+    expect(t.toOwner()).toEqual([
+      '📅 Nueva cita por WhatsApp: Ana Prueba (+570000000002), jueves 17 de diciembre, 09:00.',
+    ])
+    expect((await t.contact())?.name).toBe('Ana Prueba')
+  })
+
+  it('offers other times when the slot is taken, without booking or notifying', async () => {
+    const t = await setup()
+    t.replies.push('[[RESERVAR 2026-12-17 09:00 | Ana]]', 'Te lo agendo.\n[[RESERVAR 2026-12-17 09:00 | Ana]]')
+    await t.say('jueves 9')
+    t.sent.length = 0
+    await t.say('jueves 9 otra vez')
+    expect(t.toCustomer()[0]).toMatch(
+      /^Uy, ese horario ya no está disponible\. Tengo libre: \*jueves 17 de diciembre, 09:30\*/,
+    )
+    expect(t.toOwner()).toEqual([])
+    expect(await t.booked()).toHaveLength(1)
+  })
+
+  it('refuses times outside the weekly hours', async () => {
+    const t = await setup()
+    t.replies.push('Listo.\n[[RESERVAR 2026-12-17 13:00 | Ana]]')
+    await t.say('a la 1')
+    expect(t.toCustomer()[0]).toMatch(/^Uy, ese horario ya no está disponible/)
+    expect(await t.booked()).toHaveLength(0)
+  })
+
+  it('cancels and reschedules the customer’s booking', async () => {
+    const t = await setup()
+    t.replies.push('[[RESERVAR 2026-12-17 09:00 | Ana]]')
+    await t.say('jueves 9')
+    t.replies.push('Claro.\n[[CANCELAR]]\n[[RESERVAR 2026-12-17 11:00 | Ana]]')
+    await t.say('mejor a las 11')
+    expect(t.toCustomer().at(-1)).toBe('Claro.\n\n✅ Listo, cambié tu cita para el *jueves 17 de diciembre, 11:00*.')
+    expect((await t.booked()).map((row) => row.startsAt)).toEqual([THU_11])
+    // The prompt of the second turn listed the customer's booking.
+    expect(t.prompts[1]?.[0]?.content).toContain('Citas que ya tiene este cliente: jueves 17 de diciembre, 09:00.')
+    t.replies.push('Listo.\n[[CANCELAR]]')
+    await t.say('cancela todo')
+    expect(t.toCustomer().at(-1)).toBe('Listo.\n\nListo, cancelé tu cita del *jueves 17 de diciembre, 11:00*.')
+    expect(await t.booked()).toHaveLength(0)
+    t.replies.push('[[CANCELAR]]')
+    await t.say('cancela')
+    expect(t.toCustomer().at(-1)).toBe('No encontré citas próximas a tu nombre.')
+  })
+
+  it('hands the chat to the owner and goes quiet', async () => {
+    const t = await setup()
+    t.replies.push('Lo siento mucho, el dueño te escribe enseguida.\n[[DUEÑO]]')
+    await t.say('el pan llegó duro, quiero hablar con alguien')
+    expect(t.toCustomer()).toEqual(['Lo siento mucho, el dueño te escribe enseguida.'])
+    expect(t.toOwner()[0]).toContain('necesita hablar contigo')
+    expect(t.toOwner()[0]).toContain('el pan llegó duro')
+    await t.say('hola?')
+    expect(t.toCustomer()).toHaveLength(1)
+  })
+
+  it('never shows tags to the customer', async () => {
+    const t = await setup()
+    t.replies.push('Hola [[ALGO RARO]] ¿en qué te ayudo?')
+    await t.say('hola')
+    expect(t.toCustomer()).toEqual(['Hola ¿en qué te ayudo?'])
   })
 })
 

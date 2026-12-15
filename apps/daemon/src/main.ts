@@ -3,6 +3,7 @@ import { createDb, migrateDb } from '@ws-agents/core/db'
 import { loadRootEnv } from '@ws-agents/core/env'
 import pino from 'pino'
 import { createChat } from './agent/llm.ts'
+import { createMediaReader } from './agent/media.ts'
 import { loadConfig } from './config.ts'
 import { createApp } from './http/server.ts'
 import { SessionManager } from './sessions/manager.ts'
@@ -19,9 +20,15 @@ if (!config.llm.apiKey) {
   logger.warn('LLM_API_KEY is empty: the assistant will send a holding reply instead of answering.')
 }
 
+logger.info(
+  { voiceNotes: Boolean(config.media.deepgramApiKey), imagesAndDocuments: Boolean(config.media.googleApiKey) },
+  'media reading',
+)
+
 const manager = new SessionManager({
   store: new Store(db),
   chat: createChat(config.llm),
+  media: createMediaReader(config.media, logger.child({ module: 'media' })),
   sessionsDir: config.sessionsDir,
   logger,
   options: {

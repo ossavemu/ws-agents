@@ -1,7 +1,7 @@
 ---
 import { describeInstant } from '@ws-agents/core/booking'
 import { appointments, contacts, messages } from '@ws-agents/core/schema'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import AppShell from '../../../layouts/AppShell.astro'
 import { getDb, requireBusiness } from '../../../lib/server.ts'
 import { field } from '../../../lib/text.ts'
@@ -40,7 +40,7 @@ if (Astro.request.method === 'POST') {
 }
 
 const [thread, bookings] = await Promise.all([
-  db.select().from(messages).where(eq(messages.contactId, contact.id)).orderBy(desc(messages.createdAt)).limit(60),
+  db.select().from(messages).where(eq(messages.contactId, contact.id)).orderBy(desc(messages.createdAt), desc(sql`rowid`)).limit(60),
   db.select().from(appointments).where(and(eq(appointments.businessId, business.id), eq(appointments.contactId, contact.id))).orderBy(desc(appointments.startsAt)).limit(10),
 ])
 thread.reverse()

@@ -2,9 +2,10 @@
 import { digitsOnly, formatPhone, isValidPhone } from '@ws-agents/core/phone'
 import { businesses } from '@ws-agents/core/schema'
 import { eq } from 'drizzle-orm'
-import AppShell from '../../layouts/AppShell.astro'
-import { getDb, requireBusiness } from '../../lib/server.ts'
-import { field } from '../../lib/text.ts'
+import Icon from '../../../components/Icon.astro'
+import AppShell from '../../../layouts/AppShell.astro'
+import { getDb, requireBusiness } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
 
 let business = await requireBusiness(Astro)
 if (business instanceof Response) {
@@ -58,6 +59,8 @@ if (Astro.request.method === 'POST') {
 <AppShell title="Asistente" tab="asistente" subtitle={`Así responde ${business.assistantName} a tus clientes.`}>
   <div class="stack">
     {notice && <p class="notice" data-tone={tone} role="status">{notice}</p>}
+
+    <a class="btn btn--tinted btn--block" href="/app/asistente/probar"><Icon name="message" size={20} />Probar a {business.assistantName}</a>
 
     <form method="post" class="list">
       <input type="hidden" name="_action" value="toggle" />

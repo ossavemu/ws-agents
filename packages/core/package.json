@@ -8,7 +8,8 @@
     "./booking": "./src/booking.ts",
     "./phone": "./src/phone.ts",
     "./daemon-api": "./src/daemon-api.ts",
-    "./env": "./src/env.ts"
+    "./env": "./src/env.ts",
+    "./appointments": "./src/appointments.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

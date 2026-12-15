@@ -12,15 +12,24 @@ describe('readInbound', () => {
       kind: 'text',
       text: 'hola',
     })
-    expect(readInbound({ viewOnceMessageV2: { message: { imageMessage: { caption: 'mira' } } } })).toEqual({
-      kind: 'media',
-      media: 'image',
-      caption: 'mira',
-    })
+    expect(
+      readInbound({ viewOnceMessageV2: { message: { imageMessage: { caption: 'mira', mimetype: 'image/jpeg' } } } }),
+    ).toEqual({ kind: 'media', media: 'image', caption: 'mira', mimetype: 'image/jpeg', fileName: '', bytes: 0 })
   })
 
   it('classifies voice notes and ignores protocol messages', () => {
-    expect(readInbound({ audioMessage: {} })).toEqual({ kind: 'media', media: 'audio', caption: '' })
+    expect(readInbound({ audioMessage: { mimetype: 'audio/ogg; codecs=opus', fileLength: 2048 } })).toEqual({
+      kind: 'media',
+      media: 'audio',
+      caption: '',
+      mimetype: 'audio/ogg; codecs=opus',
+      fileName: '',
+      bytes: 2048,
+    })
+    expect(readInbound({ documentMessage: { fileName: 'pedido.pdf', mimetype: 'application/pdf' } })).toMatchObject({
+      media: 'document',
+      fileName: 'pedido.pdf',
+    })
     expect(readInbound({ protocolMessage: {} })).toEqual({ kind: 'ignored' })
     expect(readInbound(undefined)).toEqual({ kind: 'ignored' })
   })

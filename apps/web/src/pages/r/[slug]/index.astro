@@ -1,9 +1,9 @@
 ---
-import { addDays, describeInstant, isBookable, listSlots, localDate, parseDate } from '@ws-agents/core/booking'
-import { newId } from '@ws-agents/core/db'
-import { digitsOnly, isValidPhone, phoneToJid } from '@ws-agents/core/phone'
-import { appointments, availability, businesses, contacts } from '@ws-agents/core/schema'
-import { and, eq, gte } from 'drizzle-orm'
+import { bookSlot, contactForPhone, freeSlots } from '@ws-agents/core/appointments'
+import { addDays, describeInstant, localDate, parseDate } from '@ws-agents/core/booking'
+import { digitsOnly, formatPhone, isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { businesses } from '@ws-agents/core/schema'
+import { eq } from 'drizzle-orm'
 import Icon from '../../../components/Icon.astro'
 import Base from '../../../layouts/Base.astro'
 import { trySend } from '../../../lib/daemon.ts'
@@ -11,7 +11,6 @@ import { getDb } from '../../../lib/server.ts'
 import { field } from '../../../lib/text.ts'
 
 const DAYS = 14
-const LEAD_MINUTES = 60
 const db = getDb()
 const business = await db.query.businesses.findFirst({ where: eq(businesses.slug, Astro.params.slug ?? '') })
 if (!business) {
@@ -19,65 +18,43 @@ if (!business) {
 }
 
 const now = Date.now()
-async function loadQuery() {
-  const [windows, busy] = await Promise.all([
-    db.select().from(availability).where(eq(availability.businessId, business!.id)),
-    db.select({ startsAt: appointments.startsAt, endsAt: appointments.endsAt }).from(appointments)
-      .where(and(eq(appointments.businessId, business!.id), eq(appointments.status, 'booked'), gte(appointments.endsAt, now))),
-  ])
-  return { windows, busy, slotMinutes: business!.slotMinutes, timeZone: business!.timezone, now, minLeadMinutes: LEAD_MINUTES }
-}
-
 let error = ''
 const values = { name: '', phone: '', note: '' }
 if (Astro.request.method === 'POST' && business.bookingEnabled) {
   const form = await Astro.request.formData()
+  if (field(form, 'website', 200)) {
+    return new Response(null, { status: 204 }) // Honeypot: a bot filled the hidden field.
+  }
   values.name = field(form, 'name', 120)
   values.phone = digitsOnly(field(form, 'phone', 40))
   values.note = field(form, 'note', 300)
   const startsAt = Number(field(form, 'slot', 20))
-  if (field(form, 'website', 200)) {
-    return new Response(null, { status: 204 }) // Honeypot: a bot filled the hidden field.
-  }
-  const slot = Number.isFinite(startsAt) ? isBookable(await loadQuery(), startsAt) : null
   if (!values.name || !isValidPhone(values.phone)) {
     error = 'Escribe tu nombre y tu WhatsApp con el código del país.'
-  } else if (!slot) {
-    error = 'Ese horario ya no está disponible. Elige otro, por favor.'
+  } else if (!Number.isSafeInteger(startsAt)) {
+    error = 'Elige un horario.'
   } else {
-    let contact = await db.query.contacts.findFirst({ where: and(eq(contacts.businessId, business.id), eq(contacts.phone, values.phone)) })
-    if (!contact) {
-      const created = { id: newId(), businessId: business.id, jid: phoneToJid(values.phone), phone: values.phone, name: values.name, createdAt: now, updatedAt: now }
-      await db.insert(contacts).values(created)
-      contact = await db.query.contacts.findFirst({ where: eq(contacts.id, created.id) })
-    }
-    const id = newId()
-    try {
-      await db.insert(appointments).values({
-        id, businessId: business.id, contactId: contact?.id ?? null, customerName: values.name, customerPhone: values.phone,
-        startsAt: slot.startsAt, endsAt: slot.endsAt, note: values.note, source: 'web', createdAt: now,
-      })
-    } catch {
-      // The unique index on (business, start) caught a booking made a moment ago.
-      error = 'Alguien acaba de tomar ese horario. Elige otro, por favor.'
-    }
-    if (!error) {
-      const when = describeInstant(slot.startsAt, business.timezone)
+    const contactId = await contactForPhone(db, business.id, values.phone, values.name, phoneToJid(values.phone), now)
+    const result = await bookSlot(db, {
+      business, startsAt, customerName: values.name, customerPhone: values.phone, contactId, note: values.note, source: 'web', now,
+    })
+    if (!result.ok) {
+      error = 'Ese horario ya no está disponible. Elige otro, por favor.'
+    } else {
+      const when = describeInstant(result.appointment.startsAt, business.timezone)
       await trySend(business.id, values.phone, `¡Hola ${values.name}! Tu cita en *${business.name}* quedó para el *${when}*.${business.address ? ` Te esperamos en ${business.address}.` : ''} Si necesitas cambiarla, responde este mensaje.`)
       if (business.ownerPhone) {
-        await trySend(business.id, business.ownerPhone, `Nueva cita: ${values.name} (+${values.phone}) el ${when}.${values.note ? ` Nota: ${values.note}` : ''}`)
+        await trySend(business.id, business.ownerPhone, `📅 Nueva cita por la web: ${values.name} (${formatPhone(values.phone)}), ${when}.${values.note ? ` Nota: ${values.note}` : ''}`)
       }
-      return Astro.redirect(`/r/${business.slug}/listo?id=${id}`)
+      return Astro.redirect(`/r/${business.slug}/listo?id=${result.appointment.id}`)
     }
   }
 }
 
-const query = await loadQuery()
 const today = localDate(now, business.timezone)
-const days = listSlots({ ...query, fromDate: today, days: DAYS })
+const days = await freeSlots(db, business, now, DAYS)
 const requested = Astro.url.searchParams.get('d') ?? ''
-let selected = days.find((day) => day.date === requested) ?? days.find((day) => day.slots.length > 0) ?? days[0]!
-try { parseDate(selected.date) } catch { selected = days[0]! }
+const selected = days.find((day) => day.date === requested) ?? days.find((day) => day.slots.length > 0) ?? days[0]!
 const label = (date: string) => {
   const [y, m, d] = parseDate(date)
   return new Intl.DateTimeFormat('es-CO', { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, d)).replace('.', '')

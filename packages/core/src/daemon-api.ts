@@ -19,6 +19,19 @@ export type PairingCodeResponse = { code: string }
 export type SendRequest = { to: string; text: string }
 export type SendResponse = { id: string }
 
+/** Talk to a business's assistant without WhatsApp; nothing is stored or booked. */
+export type SimulateRequest = {
+  history: { author: 'customer' | 'assistant'; body: string }[]
+  text: string
+  customerName?: string
+}
+export type SimulateResponse = {
+  reply: string
+  model: string
+  /** What would have happened for real, in words for the owner. */
+  notes: string[]
+}
+
 export type HealthResponse = {
   ok: true
   sessions: number
@@ -35,4 +48,5 @@ export const daemonRoutes = {
   pairingCode: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/pairing-code`,
   logout: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/logout`,
   send: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/send`,
+  simulate: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/simulate`,
 } as const

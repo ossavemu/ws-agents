@@ -8,9 +8,9 @@ one process, and each socket only holds its own keys and a small cache.
 
 Measured on this repo (macOS, Node 24, Baileys 7.2.2):
 
-| Daemon state | RSS |
-| --- | --- |
-| Idle, 0 sessions | 268 MiB |
+| Daemon state             | RSS     |
+| ------------------------ | ------- |
+| Idle, 0 sessions         | 268 MiB |
 | 1 session waiting for QR | 274 MiB |
 
 Most of the 268 MiB is the runtime, Baileys' protobuf definitions and libsignal,
@@ -51,6 +51,19 @@ browser ──HTTPS──▶ apps/web (Astro SSR, Vercel)
   over. Baileys' built-in reconnect policy handles network drops.
 - `sessions/manager.ts`: starts, resumes on boot (only sessions that were linked),
   fans out state changes to SSE subscribers and stores them in `wa_sessions`.
+- `agent/turn.ts`: one assistant turn. The prompt lists the free slots with their dates
+  and the customer's own bookings. The model answers in text and may end with tags:
+  `[[RESERVAR 2026-12-17 10:30 | Ana]]`, `[[CANCELAR]]`, `[[DUEÑO]]`. `actions.ts`
+  strips every `[[…]]` (the customer never sees one) and the turn runs the actions
+  through `Effects`: the live agent books through `core/appointments.ts` (same checks
+  and unique index as the web page) and tells the owner; the simulator only checks.
+  If the slot is gone, the reply is replaced with the nearest free times.
+- `agent/media.ts`: voice notes go to Deepgram, photos and PDFs to Gemini, both with
+  per-business and per-service daily caps. Without a key, or past the cap, the model
+  sees a label like `[El cliente envió una nota de voz]` and asks the customer to write.
+- Own messages: WhatsApp echoes the daemon's sends back as "from me", sometimes before
+  `sendMessage` returns. The session picks the message ID before sending and ignores
+  that echo, so only real owner replies pause the assistant.
 - `agent/`: `ChatDebouncer` waits for the customer to stop typing (3 s) and never runs
   two replies for the same chat at once. The prompt is built from the business
   profile, the last 16 messages and the next free slots. `llm.ts` walks a list of
@@ -73,11 +86,11 @@ browser ──HTTPS──▶ apps/web (Astro SSR, Vercel)
 
 ## Decisions
 
-| Decision | Why |
-| --- | --- |
-| Baileys directly, no BuilderBot | The product should not depend on a wrapper's release pace |
-| TypeScript daemon, not Rust | Baileys is the most active WhatsApp Web client; one process already removes the per-bot cost |
-| Turso/libSQL | SQLite locally with zero setup, the same driver in production |
-| Own booking page, no Calendly | Free, works inside the assistant's flow, no extra account for the shop |
-| Clerk | Free tier, Spanish UI, keyless local development |
-| OpenRouter free models | No cost to start; the fallback chain survives a model being rate limited |
+| Decision                        | Why                                                                                          |
+| ------------------------------- | -------------------------------------------------------------------------------------------- |
+| Baileys directly, no BuilderBot | The product should not depend on a wrapper's release pace                                    |
+| TypeScript daemon, not Rust     | Baileys is the most active WhatsApp Web client; one process already removes the per-bot cost |
+| Turso/libSQL                    | SQLite locally with zero setup, the same driver in production                                |
+| Own booking page, no Calendly   | Free, works inside the assistant's flow, no extra account for the shop                       |
+| Clerk                           | Free tier, Spanish UI, keyless local development                                             |
+| OpenRouter free models          | No cost to start; the fallback chain survives a model being rate limited                     |

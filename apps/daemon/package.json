@@ -6,7 +6,8 @@
     "dev": "node --watch src/main.ts",
     "start": "node src/main.ts",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "keys:check": "node scripts/check-keys.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.12",

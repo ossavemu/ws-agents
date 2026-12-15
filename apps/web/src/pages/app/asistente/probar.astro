@@ -1,0 +1,254 @@
+---
+import Icon from '../../../components/Icon.astro'
+import AppShell from '../../../layouts/AppShell.astro'
+import { requireBusiness } from '../../../lib/server.ts'
+
+const business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+const suggestions = [
+  '¿Qué venden?',
+  '¿Cuánto cuesta?',
+  ...(business.bookingEnabled ? ['Quiero una cita para mañana'] : []),
+  'Quiero hablar con el dueño',
+]
+---
+<AppShell title={`Probar a ${business.assistantName}`} tab="asistente" back={{ href: '/app/asistente', label: 'Asistente' }}>
+  <div class="stack sim" data-business={business.id} data-name={business.assistantName}>
+    <p class="t-subhead muted">
+      Escríbele como si fueras un cliente. Responde con tus datos y tus horarios reales, pero aquí no se envía ni se agenda nada.
+    </p>
+
+    <div class="thread" id="thread" aria-live="polite">
+      <p class="bubble" data-author="assistant" id="hello">¡Hola! Soy {business.assistantName}. Escríbeme lo que te preguntaría un cliente.</p>
+    </div>
+    <p class="t-footnote muted typing" id="typing" hidden>{business.assistantName} está escribiendo…</p>
+
+    <div class="chips" id="suggestions">
+      {suggestions.map((text) => <button class="chip" type="button" data-text={text}>{text}</button>)}
+    </div>
+
+    <form class="composer glass" id="composer">
+      <label class="visually-hidden" for="message">Mensaje</label>
+      <textarea id="message" rows="1" maxlength="1000" placeholder="Escribe un mensaje" autocomplete="off" enterkeyhint="send"></textarea>
+      <button class="send" type="submit" aria-label="Enviar" id="send"><Icon name="arrowUp" size={20} /></button>
+    </form>
+    <button class="btn btn--plain btn--block" type="button" id="restart"><Icon name="restart" size={18} />Empezar de nuevo</button>
+  </div>
+</AppShell>
+
+<style is:global>
+  /* Global: the script creates bubbles at runtime, which scoped styles would not reach. */
+  .sim .bubble[data-author='customer'] {
+    justify-self: end;
+    background: var(--accent-fill);
+    color: #ffffff;
+    border-radius: 18px 18px 6px 18px;
+  }
+  .sim .bubble[data-author='assistant'] {
+    justify-self: start;
+    background: var(--bg-cell);
+    color: var(--label);
+    border-radius: 18px 18px 18px 6px;
+  }
+  .sim .note {
+    justify-self: center;
+    max-width: 92%;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: 14px;
+    background: var(--fill);
+    color: var(--label-2);
+    font-size: var(--text-footnote);
+    line-height: 18px;
+    text-align: center;
+  }
+  .sim .note[data-tone='error'] { color: var(--red); }
+  .sim .typing { margin: 0; }
+  .sim .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .sim .chip {
+    min-height: 36px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--separator);
+    border-radius: 18px;
+    background: var(--bg-cell);
+    color: var(--accent-text);
+    font: 500 var(--text-subhead) / 1 var(--font);
+    cursor: pointer;
+  }
+  .sim .composer {
+    position: sticky;
+    bottom: calc(env(safe-area-inset-bottom) + 84px);
+    z-index: 5;
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-2);
+    padding: 6px 6px 6px var(--space-4);
+    border-radius: 24px;
+  }
+  @media (min-width: 900px) {
+    .sim .composer { bottom: var(--space-4); }
+  }
+  .sim .composer textarea {
+    flex: 1;
+    min-height: 36px;
+    max-height: 140px;
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
+    color: var(--label);
+    font: var(--text-body) / 22px var(--font);
+    resize: none;
+    outline: none;
+  }
+  .sim .send {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent-fill);
+    color: #ffffff;
+    cursor: pointer;
+  }
+  .sim .send:disabled { opacity: 0.4; cursor: default; }
+  .sim .send:focus-visible, .sim .chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<script>
+  type Turn = { author: 'customer' | 'assistant'; body: string }
+
+  const root = document.querySelector<HTMLElement>('.sim')!
+  const thread = document.getElementById('thread')!
+  const typing = document.getElementById('typing')!
+  const form = document.getElementById('composer') as HTMLFormElement
+  const input = document.getElementById('message') as HTMLTextAreaElement
+  const send = document.getElementById('send') as HTMLButtonElement
+  const suggestions = document.getElementById('suggestions')!
+  const storageKey = `sim:${root.dataset.business}`
+  let history: Turn[] = []
+  let busy = false
+
+  /** Escape first, then turn WhatsApp *bold* and _italics_ into tags. */
+  function format(text: string): string {
+    const escaped = text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+    return escaped
+      .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
+      .replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, '$1<em>$2</em>')
+  }
+
+  function add(kind: 'customer' | 'assistant' | 'note' | 'error', text: string): void {
+    const element = document.createElement('p')
+    if (kind === 'note' || kind === 'error') {
+      element.className = 'note'
+      if (kind === 'error') element.dataset.tone = 'error'
+      element.textContent = text
+    } else {
+      element.className = 'bubble'
+      element.dataset.author = kind
+      element.innerHTML = format(text)
+    }
+    thread.append(element)
+    element.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
+  function save(): void {
+    sessionStorage.setItem(storageKey, JSON.stringify(history))
+  }
+
+  function restore(): void {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]') as Turn[]
+      history = Array.isArray(saved) ? saved : []
+    } catch {
+      history = []
+    }
+    for (const turn of history) add(turn.author, turn.body)
+    suggestions.hidden = history.length > 0
+  }
+
+  function setBusy(value: boolean): void {
+    busy = value
+    typing.hidden = !value
+    send.disabled = value || !input.value.trim()
+  }
+
+  async function ask(text: string): Promise<void> {
+    if (busy || !text.trim()) return
+    const prior = history.slice()
+    add('customer', text)
+    history.push({ author: 'customer', body: text })
+    save()
+    suggestions.hidden = true
+    input.value = ''
+    input.style.height = ''
+    setBusy(true)
+    try {
+      const response = await fetch('/api/assistant/simulate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ history: prior, text }),
+      })
+      const data = (await response.json().catch(() => ({}))) as { reply?: string; notes?: string[]; error?: string }
+      if (!response.ok || !data.reply) {
+        // Drop the unanswered message so a retry does not send it twice.
+        history.pop()
+        save()
+        thread.lastElementChild?.remove()
+        input.value = text
+        add('error', data.error ?? 'No pudimos contactar al asistente. Intenta de nuevo.')
+        return
+      }
+      add('assistant', data.reply)
+      for (const note of data.notes ?? []) add('note', note)
+      history.push({ author: 'assistant', body: data.reply })
+      save()
+    } catch {
+      history.pop()
+      save()
+      thread.lastElementChild?.remove()
+      input.value = text
+      add('error', 'Sin conexión. Revisa tu internet e intenta de nuevo.')
+    } finally {
+      setBusy(false)
+      input.focus()
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    void ask(input.value.trim())
+  })
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      form.requestSubmit()
+    }
+  })
+  input.addEventListener('input', () => {
+    input.style.height = ''
+    input.style.height = `${Math.min(input.scrollHeight, 140)}px`
+    send.disabled = busy || !input.value.trim()
+  })
+  suggestions.addEventListener('click', (event) => {
+    const chip = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-text]')
+    if (chip?.dataset.text) void ask(chip.dataset.text)
+  })
+  document.getElementById('restart')!.addEventListener('click', () => {
+    history = []
+    save()
+    thread.querySelectorAll(':scope > :not(#hello)').forEach((element) => element.remove())
+    suggestions.hidden = false
+    input.focus()
+  })
+
+  send.disabled = true
+  restore()
+</script>

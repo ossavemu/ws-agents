@@ -1,9 +1,10 @@
 import { timingSafeEqual } from 'node:crypto'
-import type { HealthResponse, PairingCodeRequest, SendRequest } from '@ws-agents/core/daemon-api'
+import type { HealthResponse, PairingCodeRequest, SendRequest, SimulateRequest } from '@ws-agents/core/daemon-api'
 import { isValidPhone, phoneToJid } from '@ws-agents/core/phone'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import type { Logger } from 'pino'
+import { LlmError } from '../agent/llm.ts'
 import { NotFoundError } from '../sessions/manager.ts'
 import type { SessionManager } from '../sessions/manager.ts'
 
@@ -39,6 +40,10 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
   app.onError((error, c) => {
     if (error instanceof NotFoundError) {
       return c.json({ error: error.message }, 404)
+    }
+    if (error instanceof LlmError) {
+      logger.warn({ attempts: error.attempts }, 'no model answered')
+      return c.json({ error: 'llm_unavailable' }, 502)
     }
     logger.error({ err: error, path: c.req.path }, 'request failed')
     return c.json({ error: error.message || 'internal error' }, 500)
@@ -88,6 +93,14 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
     return c.json({ id: id ?? '' })
   })
 
+  app.post('/v1/sessions/:businessId/simulate', async (c) => {
+    const body = parseSimulate(await c.req.json().catch(() => null))
+    if (!body) {
+      return c.json({ error: 'text and history are required' }, 400)
+    }
+    return c.json(await manager.simulate(c.req.param('businessId'), body))
+  })
+
   app.get('/v1/sessions/:businessId/events', (c) => {
     const businessId = c.req.param('businessId')
     return streamSSE(c, async (stream) => {
@@ -108,4 +121,31 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
   })
 
   return app
+}
+
+const MAX_TEXT = 2_000
+const MAX_HISTORY = 40
+
+/** Validate the simulator body: bounded sizes, known authors, strings only. */
+export function parseSimulate(value: unknown): SimulateRequest | null {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+  const { text, history, customerName } = value as Record<string, unknown>
+  if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT || !Array.isArray(history)) {
+    return null
+  }
+  const items: SimulateRequest['history'] = []
+  for (const item of history.slice(-MAX_HISTORY)) {
+    const { author, body } = (item ?? {}) as Record<string, unknown>
+    if ((author !== 'customer' && author !== 'assistant') || typeof body !== 'string' || body.length > MAX_TEXT) {
+      return null
+    }
+    items.push({ author, body })
+  }
+  return {
+    text: text.trim(),
+    history: items,
+    customerName: typeof customerName === 'string' ? customerName.slice(0, 80) : '',
+  }
 }

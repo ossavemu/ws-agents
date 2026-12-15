@@ -6,6 +6,8 @@ import type { WaStatus } from '@ws-agents/core/schema'
 import {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
+  generateMessageIDV2,
   isJidBroadcast,
   isJidGroup,
   isJidNewsletter,
@@ -29,6 +31,7 @@ const FATAL = new Set<number>([
 ])
 /** Messages older than this when they arrive are history, not something to answer. */
 const LIVE_WINDOW_MS = 2 * 60_000
+const OWN_IDS_LIMIT = 1_000
 
 /** One business's WhatsApp connection. The manager keeps at most one per business. */
 export class WaSession implements Outbox {
@@ -135,12 +138,33 @@ export class WaSession implements Outbox {
     const inbound = readInbound(message.message)
     const waId = message.key.id ?? null
     if (message.key.fromMe) {
+      // Our own sends, and notes the owner writes to themselves, are not owner replies.
+      if ((waId && this.#ownIds.has(waId)) || (phone && phone === this.#state.phone)) {
+        return
+      }
       if (inbound.kind === 'text') {
         await this.#agent.onOwnerMessage({ jid, phone, text: inbound.text, waId })
       }
       return
     }
-    await this.#agent.onInbound({ jid, phone, pushName: message.pushName ?? '', inbound, waId })
+    const sock = this.#sock
+    await this.#agent.onInbound({
+      jid,
+      phone,
+      pushName: message.pushName ?? '',
+      inbound,
+      waId,
+      download:
+        inbound.kind === 'media' && sock
+          ? () =>
+              downloadMediaMessage(
+                message,
+                'buffer',
+                {},
+                { logger: this.#logger, reuploadRequest: sock.updateMediaMessage },
+              )
+          : undefined,
+    })
   }
 
   async #onClose(error: Error | undefined): Promise<void> {
@@ -239,9 +263,27 @@ export class WaSession implements Outbox {
 
   async sendText(jid: string, text: string): Promise<string | undefined> {
     const sock = this.#requireOpen()
-    const sent = await sock.sendMessage(jid, { text })
-    return sent?.key.id ?? undefined
+    // Baileys echoes our own messages back through messages.upsert, sometimes before
+    // sendMessage resolves. Choosing the ID up front lets #route recognise the echo, so
+    // the daemon's sends are never mistaken for the owner typing (which pauses the bot).
+    const messageId = generateMessageIDV2(sock.user?.id)
+    this.#rememberOwn(messageId)
+    const sent = await sock.sendMessage(jid, { text }, { messageId })
+    return sent?.key.id ?? messageId
   }
+
+  #rememberOwn(id: string): void {
+    this.#ownIds.add(id)
+    if (this.#ownIds.size > OWN_IDS_LIMIT) {
+      const oldest = this.#ownIds.values().next().value
+      if (oldest !== undefined) {
+        this.#ownIds.delete(oldest)
+      }
+    }
+  }
+
+  /** IDs of messages this daemon sent, oldest first. */
+  readonly #ownIds = new Set<string>()
 
   async setTyping(jid: string, typing: boolean): Promise<void> {
     const sock = this.#requireOpen()

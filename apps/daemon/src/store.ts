@@ -1,10 +1,12 @@
+import type { BookingInput, BookingResult } from '@ws-agents/core/appointments'
+import { bookSlot, cancelAppointment, freeSlots, slotQuery, upcomingFor } from '@ws-agents/core/appointments'
 import type { Day } from '@ws-agents/core/booking'
-import { listSlots, localDate } from '@ws-agents/core/booking'
+import { isBookable } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { newId } from '@ws-agents/core/db'
-import type { Business, Contact, WaStatus } from '@ws-agents/core/schema'
-import { appointments, availability, businesses, contacts, messages, waSessions } from '@ws-agents/core/schema'
-import { and, desc, eq, gte } from 'drizzle-orm'
+import type { Appointment, Business, Contact, WaStatus } from '@ws-agents/core/schema'
+import { businesses, contacts, messages, waSessions } from '@ws-agents/core/schema'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import type { HistoryItem } from './agent/prompt.ts'
 
 /** Everything the daemon reads or writes in Turso. */
@@ -100,35 +102,43 @@ export class Store {
     await this.#db.insert(messages).values({ id: newId(), createdAt: Date.now(), ...input })
   }
 
-  /** The last `limit` messages of a chat, oldest first. */
+  /** The last `limit` messages of a chat, oldest first. Insert order breaks ties within a millisecond. */
   async history(contactId: string, limit: number): Promise<HistoryItem[]> {
     const rows = await this.#db
       .select({ author: messages.author, body: messages.body })
       .from(messages)
       .where(eq(messages.contactId, contactId))
-      .orderBy(desc(messages.createdAt))
+      .orderBy(desc(messages.createdAt), desc(sql`rowid`))
       .limit(limit)
     return rows.toReversed()
   }
 
-  /** Free booking slots for the next `days` days, for the assistant's prompt. */
-  async upcomingSlots(business: Business, now: number, days = 7): Promise<Day[]> {
-    const windows = await this.#db.select().from(availability).where(eq(availability.businessId, business.id))
-    const busy = await this.#db
-      .select({ startsAt: appointments.startsAt, endsAt: appointments.endsAt })
-      .from(appointments)
-      .where(
-        and(eq(appointments.businessId, business.id), eq(appointments.status, 'booked'), gte(appointments.endsAt, now)),
-      )
-    return listSlots({
-      windows,
-      slotMinutes: business.slotMinutes,
-      timeZone: business.timezone,
-      fromDate: localDate(now, business.timezone),
-      days,
-      busy,
-      now,
-      minLeadMinutes: 60,
-    })
+  async freeSlots(business: Business, now: number, days: number): Promise<Day[]> {
+    return freeSlots(this.#db, business, now, days)
+  }
+
+  async upcomingFor(businessId: string, customer: { id: string; phone: string }, now: number): Promise<Appointment[]> {
+    return upcomingFor(this.#db, businessId, customer, now)
+  }
+
+  async bookSlot(input: BookingInput): Promise<BookingResult> {
+    return bookSlot(this.#db, input)
+  }
+
+  async cancelAppointment(businessId: string, id: string): Promise<boolean> {
+    return cancelAppointment(this.#db, businessId, id)
+  }
+
+  /** Whether a slot could be booked right now, without booking it (for the simulator). */
+  async checkSlot(business: Business, startsAt: number, now: number): Promise<boolean> {
+    return business.bookingEnabled && isBookable(await slotQuery(this.#db, business, now), startsAt) !== null
+  }
+
+  /** Keep the name a customer gave when booking, unless the owner already set one. */
+  async nameContact(contactId: string, name: string): Promise<void> {
+    await this.#db
+      .update(contacts)
+      .set({ name, updatedAt: Date.now() })
+      .where(and(eq(contacts.id, contactId), eq(contacts.name, '')))
   }
 }
