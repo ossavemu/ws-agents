@@ -1,9 +1,17 @@
 import { timingSafeEqual } from 'node:crypto'
-import type { HealthResponse, PairingCodeRequest, SendRequest, SimulateRequest } from '@ws-agents/core/daemon-api'
+import type {
+  CatalogRequest,
+  HealthResponse,
+  PairingCodeRequest,
+  SendRequest,
+  SimulateRequest,
+} from '@ws-agents/core/daemon-api'
 import { isValidPhone, phoneToJid } from '@ws-agents/core/phone'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import type { Logger } from 'pino'
+import type { CatalogReader } from '../agent/catalog.ts'
+import { CatalogError, MAX_CATALOG_BYTES } from '../agent/catalog.ts'
 import { LlmError } from '../agent/llm.ts'
 import { ForbiddenError, NotFoundError } from '../sessions/manager.ts'
 import type { SessionManager } from '../sessions/manager.ts'
@@ -17,7 +25,13 @@ function sameSecret(given: string, expected: string): boolean {
 const BUSINESS_ID = /^[A-Za-z0-9-]{1,64}$/
 
 /** Internal API. Only the web app calls it, with the shared secret; never expose it without one. */
-export function createApp(input: { manager: SessionManager; secret: string; logger: Logger; startedAt: number }) {
+export function createApp(input: {
+  manager: SessionManager
+  secret: string
+  logger: Logger
+  startedAt: number
+  catalog?: CatalogReader
+}) {
   const { manager, secret, logger } = input
   const app = new Hono()
 
@@ -43,6 +57,10 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
     }
     if (error instanceof ForbiddenError) {
       return c.json({ error: error.message }, 403)
+    }
+    if (error instanceof CatalogError) {
+      const status = error.code === 'llm_unavailable' ? 502 : error.code === 'limit' ? 429 : 422
+      return c.json({ error: error.message, code: error.code }, status)
     }
     if (error instanceof LlmError) {
       logger.warn({ attempts: error.attempts }, 'no model answered')
@@ -102,6 +120,31 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
       return c.json({ error: 'text and history are required' }, 400)
     }
     return c.json(await manager.simulate(c.req.param('businessId'), body))
+  })
+
+  app.post('/v1/catalog/:ownerKey/extract', async (c) => {
+    const ownerKey = c.req.param('ownerKey')
+    if (!input.catalog || !/^[A-Za-z0-9_-]{1,80}$/.test(ownerKey)) {
+      return c.json({ error: 'not available' }, 404)
+    }
+    const body = (await c.req.json().catch(() => null)) as Partial<CatalogRequest> | null
+    if (
+      !body ||
+      typeof body.data !== 'string' ||
+      typeof body.fileName !== 'string' ||
+      typeof body.mimetype !== 'string'
+    ) {
+      return c.json({ error: 'fileName, mimetype and data are required' }, 400)
+    }
+    if (body.data.length > Math.ceil((MAX_CATALOG_BYTES * 4) / 3) + 8) {
+      return c.json({ error: 'El archivo pesa más de 10 MB.', code: 'too_big' }, 413)
+    }
+    const result = await input.catalog(ownerKey, {
+      fileName: body.fileName.slice(0, 200),
+      mimetype: body.mimetype.slice(0, 100),
+      data: Buffer.from(body.data, 'base64'),
+    })
+    return c.json(result)
   })
 
   app.get('/v1/sessions/:businessId/events', (c) => {

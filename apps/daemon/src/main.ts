@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { createDb, migrateDb } from '@ws-agents/core/db'
 import { loadRootEnv } from '@ws-agents/core/env'
 import pino from 'pino'
+import { createCatalogReader } from './agent/catalog.ts'
 import { createChat } from './agent/llm.ts'
 import { createMediaReader } from './agent/media.ts'
 import { loadConfig } from './config.ts'
@@ -41,7 +42,8 @@ const manager = new SessionManager({
 })
 
 const startedAt = Date.now()
-const app = createApp({ manager, secret: config.secret, logger, startedAt })
+const catalog = createCatalogReader({ ...config.llm, ...config.catalog }, logger.child({ module: 'catalog' }))
+const app = createApp({ manager, secret: config.secret, logger, startedAt, catalog })
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   logger.info({ port: info.port, host: config.host }, 'daemon listening')
 })

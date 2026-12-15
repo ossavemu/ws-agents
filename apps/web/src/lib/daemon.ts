@@ -1,4 +1,6 @@
 import type {
+  CatalogRequest,
+  CatalogResponse,
   PairingCodeResponse,
   SendResponse,
   SessionState,
@@ -68,6 +70,11 @@ export async function trySend(businessId: string, to: string, text: string): Pro
   } catch {
     return false
   }
+}
+
+/** Read an owner's price list file into products; keyed by the signed-in user. */
+export async function readCatalog(ownerKey: string, request: CatalogRequest): Promise<CatalogResponse> {
+  return json(await daemon(daemonRoutes.catalog(ownerKey), { method: 'POST', body: JSON.stringify(request) }))
 }
 
 export async function simulate(businessId: string, request: SimulateRequest): Promise<SimulateResponse> {

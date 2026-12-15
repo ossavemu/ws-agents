@@ -32,6 +32,16 @@ export type SimulateResponse = {
   notes: string[]
 }
 
+/** An owner's price list file, base64, read into products for the owner to review. */
+export type CatalogRequest = { fileName: string; mimetype: string; data: string }
+export type CatalogItemDto = {
+  name: string
+  price: string | null
+  detail: string
+  check: 'ok' | 'no_price' | 'check'
+}
+export type CatalogResponse = { items: CatalogItemDto[]; method: 'table' | 'ai'; truncated: boolean }
+
 export type HealthResponse = {
   ok: true
   sessions: number
@@ -49,4 +59,6 @@ export const daemonRoutes = {
   logout: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/logout`,
   send: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/send`,
   simulate: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/simulate`,
+  /** Keyed by owner, not business: it runs before the business exists, during sign-up. */
+  catalog: (ownerKey: string) => `/v1/catalog/${encodeURIComponent(ownerKey)}/extract`,
 } as const

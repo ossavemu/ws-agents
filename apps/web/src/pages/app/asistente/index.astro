@@ -6,7 +6,7 @@ import Icon from '../../../components/Icon.astro'
 import AppShell from '../../../layouts/AppShell.astro'
 import { requireBusiness } from '../../../lib/roles.ts'
 import { getDb } from '../../../lib/server.ts'
-import { field } from '../../../lib/text.ts'
+import { OFFERING_MAX, field } from '../../../lib/text.ts'
 
 let business = await requireBusiness(Astro)
 if (business instanceof Response) {
@@ -38,7 +38,7 @@ if (Astro.request.method === 'POST') {
       assistantName: field(form, 'assistantName', 60) || 'Asistente',
       tone: TONES.some((item) => item.value === field(form, 'tone', 20)) ? field(form, 'tone', 20) : business.tone,
       description: field(form, 'description'),
-      offering: field(form, 'offering', 6000),
+      offering: field(form, 'offering', OFFERING_MAX),
       hours: field(form, 'hours', 500),
       address: field(form, 'address', 300),
       extraInstructions: field(form, 'extraInstructions', 3000),

@@ -50,3 +50,31 @@ in the database (`appointments.reminder_stage`) before it is sent, so it goes ou
 once, and it is stored in the chat so the assistant understands the answer: `[[CONFIRMAR]]`
 sets `confirmed_at` (shown as "Confirmada" in Agenda), `[[CANCELAR]]` cancels and tells the
 owner. Reminders of one business are spaced 1.5 s apart; blocked contacts get none.
+
+## Price lists from files
+
+At sign-up the owner can upload the list they already have: PDF, Excel (`.xlsx`), CSV or a
+photo, up to about 500 products. `apps/daemon/src/agent/catalog.ts` reads it:
+
+- **Spreadsheets** whose header names a product and a price column are read straight from
+  the columns, without any model.
+- **Everything else** goes to OpenRouter's free models, as `nombre | precio | detalle`
+  lines. PDFs use OpenRouter's free `cloudflare-ai` parser; photos go to a vision model. A
+  price whose digits are not in the file text is flagged `check`.
+
+Nothing from a file is saved until the owner reviews it (human in the loop): every product
+is editable and can be left out, products without a price are marked, and a flagged price
+blocks the list until the owner fixes it or says it is right. Lines typed without a price
+are pointed out too, and the finish screen shows how many products and how many lack a
+price, with a way back.
+
+Measured on 2026-12-15 with synthetic files: a 6-item PDF in about 2 s; a 500-item PDF
+(11 pages) in about 80 s with all 500 items; a 500-row CSV in under 0.1 s.
+
+**Why no RAG yet.** The whole list goes into the assistant's prompt. 500 products are
+roughly 6 to 10 thousand tokens, and the free models in use accept 262 thousand to 1
+million, so every product is always in view and none can be missed by a bad retrieval. If
+shops arrive with several thousand products, the next step is retrieval inside our own
+database (SQLite FTS5 full-text search over the products, then the free
+`nvidia/nemotron-3.5-embed` embeddings on OpenRouter if words are not enough), not a
+separate vector stack.

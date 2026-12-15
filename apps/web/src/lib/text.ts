@@ -9,6 +9,9 @@ export function slugify(value: string): string {
     .slice(0, 40)
 }
 
+/** Room for about 500 products with prices, one per line. */
+export const OFFERING_MAX = 40_000
+
 /** A trimmed form field, capped so a pasted novel cannot fill the database. */
 export function field(form: FormData, name: string, max = 2000): string {
   const value = form.get(name)

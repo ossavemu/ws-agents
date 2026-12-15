@@ -17,7 +17,8 @@
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
-    "pino": "^10.4.0"
+    "pino": "^10.4.0",
+    "read-excel-file": "9.3.28"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0"

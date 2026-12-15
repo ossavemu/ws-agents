@@ -27,6 +27,8 @@ export type Config = {
   ownerPauseMinutes: number
   /** Appointment reminders to customers; REMINDERS=off turns them off. */
   reminders: boolean
+  /** Reading an owner's price list (PDF, Excel, photo) through the same OpenRouter key. */
+  catalog: { fileModels: string[]; dailyPerKey: number }
 }
 
 function intFrom(value: string | undefined, fallback: number): number {
@@ -44,6 +46,16 @@ export const DEFAULT_MODELS = [
   'z-ai/glm-5.3:free',
   'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
+] as const
+
+/**
+ * Free OpenRouter models that take PDFs and photos, for reading price lists. Checked on
+ * 2026-12-15: nemotron-3.5-super-vl read a synthetic PDF menu exactly in about 6 s.
+ */
+export const DEFAULT_CATALOG_MODELS = [
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
 ] as const
 
 /** Gemini models, fastest first. Checked on 2026-12-15: flash-lite answered in under 1.5 s. */
@@ -104,5 +116,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     historyLimit: intFrom(env.HISTORY_LIMIT, 16),
     ownerPauseMinutes: intFrom(env.OWNER_PAUSE_MINUTES, 12 * 60),
     reminders: (env.REMINDERS ?? '').trim().toLowerCase() !== 'off',
+    catalog: {
+      fileModels: listFrom(env.CATALOG_MODELS, DEFAULT_CATALOG_MODELS),
+      dailyPerKey: intFrom(env.CATALOG_DAILY_PER_OWNER, 10),
+    },
   }
 }
