@@ -18,7 +18,7 @@ const industries = [
   'Consultorios',
   'Veterinarias',
   'Talleres',
-  'Tiendas de barrio',
+  'Tienditas y abarrotes',
   'Gimnasios',
   'Inmobiliarias',
   'Escuelas',
@@ -155,7 +155,7 @@ const faqs = [
       </section>
 
       <section class="lp-section lp-industries" aria-labelledby="para-title">
-        <h2 id="para-title" class="lp-h2 lp-center">Hecho para negocios de barrio.</h2>
+        <h2 id="para-title" class="lp-h2 lp-center">Hecho para los negocios de tu colonia.</h2>
         <ul class="lp-marquee" role="list">
           {[...industries, ...industries].map((name, index) => (
             <li aria-hidden={index >= industries.length ? 'true' : undefined}>{name}</li>

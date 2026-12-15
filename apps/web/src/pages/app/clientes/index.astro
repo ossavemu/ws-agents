@@ -1,6 +1,6 @@
 ---
 import { newId } from '@ws-agents/core/db'
-import { digitsOnly, isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { isValidPhone, normalizePhone, phoneToJid } from '@ws-agents/core/phone'
 import { contacts } from '@ws-agents/core/schema'
 import { and, desc, eq, like, or } from 'drizzle-orm'
 import Icon from '../../../components/Icon.astro'
@@ -19,7 +19,7 @@ let error = ''
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData()
   const name = field(form, 'name', 120)
-  const phone = digitsOnly(field(form, 'phone', 40))
+  const phone = normalizePhone(field(form, 'phone', 40))
   if (!name || !isValidPhone(phone)) {
     error = 'Escribe un nombre y un número con código de país.'
   } else {

@@ -6,7 +6,7 @@ import type {
   SendRequest,
   SimulateRequest,
 } from '@ws-agents/core/daemon-api'
-import { isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { isValidPhone, normalizePhone, phoneToJid } from '@ws-agents/core/phone'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import type { Logger } from 'pino'
@@ -96,7 +96,7 @@ export function createApp(input: {
     if (!body.phone || !isValidPhone(body.phone)) {
       return c.json({ error: 'Escribe el número con el código del país, por ejemplo 52 55 1234 5678.' }, 400)
     }
-    const code = await manager.pairingCode(c.req.param('businessId'), body.phone)
+    const code = await manager.pairingCode(c.req.param('businessId'), normalizePhone(body.phone))
     return c.json({ code })
   })
 

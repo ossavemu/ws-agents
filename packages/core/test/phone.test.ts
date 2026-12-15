@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { digitsOnly, formatPhone, isValidPhone, jidToPhone, phoneToJid } from '../src/phone.ts'
+import { digitsOnly, formatPhone, isValidPhone, jidToPhone, normalizePhone, phoneToJid } from '../src/phone.ts'
 
 describe('phone helpers', () => {
   it('normalizes formatted numbers', () => {
@@ -18,5 +18,12 @@ describe('phone helpers', () => {
   it('validates length', () => {
     expect(isValidPhone('3000000')).toBe(false)
     expect(isValidPhone('573000000000')).toBe(true)
+  })
+
+  it('reads a bare ten-digit number as Mexican and keeps numbers with a country code', () => {
+    expect(normalizePhone('55 1234 5678')).toBe('525512345678')
+    expect(normalizePhone('+52 55 1234 5678')).toBe('525512345678')
+    expect(normalizePhone('+57 300 000 0000')).toBe('573000000000')
+    expect(normalizePhone('')).toBe('')
   })
 })

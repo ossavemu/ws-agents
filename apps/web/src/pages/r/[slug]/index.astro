@@ -1,7 +1,7 @@
 ---
 import { bookSlot, contactForPhone, freeSlots } from '@ws-agents/core/appointments'
 import { addDays, describeInstant, localDate, parseDate } from '@ws-agents/core/booking'
-import { digitsOnly, formatPhone, isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { formatPhone, isValidPhone, normalizePhone, phoneToJid } from '@ws-agents/core/phone'
 import { businesses } from '@ws-agents/core/schema'
 import { eq } from 'drizzle-orm'
 import Icon from '../../../components/Icon.astro'
@@ -26,7 +26,7 @@ if (Astro.request.method === 'POST' && business.bookingEnabled) {
     return new Response(null, { status: 204 }) // Honeypot: a bot filled the hidden field.
   }
   values.name = field(form, 'name', 120)
-  values.phone = digitsOnly(field(form, 'phone', 40))
+  values.phone = normalizePhone(field(form, 'phone', 40))
   values.note = field(form, 'note', 300)
   const startsAt = Number(field(form, 'slot', 20))
   if (!values.name || !isValidPhone(values.phone)) {
@@ -57,7 +57,7 @@ const requested = Astro.url.searchParams.get('d') ?? ''
 const selected = days.find((day) => day.date === requested) ?? days.find((day) => day.slots.length > 0) ?? days[0]!
 const label = (date: string) => {
   const [y, m, d] = parseDate(date)
-  return new Intl.DateTimeFormat('es-CO', { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, d)).replace('.', '')
+  return new Intl.DateTimeFormat('es-MX', { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, d)).replace('.', '')
 }
 const lastDay = addDays(today, DAYS - 1)
 ---

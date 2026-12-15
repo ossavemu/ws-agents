@@ -53,7 +53,7 @@ const paused = contact.botPausedUntil !== null && contact.botPausedUntil > Date.
 const pausedForever = paused && (contact.botPausedUntil ?? 0) >= FOREVER
 const blocked = contact.blockedUntil !== null && contact.blockedUntil > Date.now()
 const authorLabel = { customer: displayName, assistant: business.assistantName, owner: 'Tú' } as const
-const time = (value: number) => new Intl.DateTimeFormat('es-CO', { timeZone: business.timezone, hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }).format(value)
+const time = (value: number) => new Intl.DateTimeFormat('es-MX', { timeZone: business.timezone, hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }).format(value)
 ---
 <AppShell title={displayName} tab="clientes" back={{ href: '/app/clientes', label: 'Clientes' }}
   subtitle={contact.phone ? `+${contact.phone}` : undefined}>

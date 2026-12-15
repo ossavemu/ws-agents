@@ -1,5 +1,5 @@
 ---
-import { digitsOnly, formatPhone, isValidPhone } from '@ws-agents/core/phone'
+import { formatPhone, isValidPhone, normalizePhone } from '@ws-agents/core/phone'
 import { businesses } from '@ws-agents/core/schema'
 import { eq } from 'drizzle-orm'
 import Icon from '../../../components/Icon.astro'
@@ -17,10 +17,24 @@ const TONES = [
   { value: 'formal', label: 'Formal' },
   { value: 'divertido', label: 'Alegre' },
 ]
-const ZONES = [
-  'America/Bogota', 'America/Mexico_City', 'America/Lima', 'America/Guayaquil', 'America/Caracas',
-  'America/Santiago', 'America/Argentina/Buenos_Aires', 'America/Panama', 'America/New_York', 'Europe/Madrid',
-]
+// Mexico first: it is the main market. Labels name the region owners know, not the IANA city.
+const ZONE_LABELS: Record<string, string> = {
+  'America/Mexico_City': 'México · Centro (CDMX, Guadalajara, Monterrey)',
+  'America/Cancun': 'México · Quintana Roo',
+  'America/Mazatlan': 'México · Pacífico (Sinaloa, Nayarit, BCS)',
+  'America/Hermosillo': 'México · Sonora',
+  'America/Tijuana': 'México · Baja California',
+  'America/Bogota': 'Colombia',
+  'America/Lima': 'Perú',
+  'America/Guayaquil': 'Ecuador',
+  'America/Caracas': 'Venezuela',
+  'America/Santiago': 'Chile',
+  'America/Argentina/Buenos_Aires': 'Argentina',
+  'America/Panama': 'Panamá',
+  'America/New_York': 'Estados Unidos (Nueva York)',
+  'Europe/Madrid': 'España',
+}
+const ZONES = Object.keys(ZONE_LABELS)
 
 let notice = ''
 let tone: 'ok' | 'error' = 'ok'
@@ -32,7 +46,7 @@ if (Astro.request.method === 'POST') {
     business = { ...business, botEnabled }
     notice = botEnabled ? `${business.assistantName} vuelve a responder.` : `${business.assistantName} quedó en pausa.`
   } else {
-    const ownerPhone = digitsOnly(field(form, 'ownerPhone', 40))
+    const ownerPhone = normalizePhone(field(form, 'ownerPhone', 40))
     const patch = {
       name: field(form, 'name', 120) || business.name,
       assistantName: field(form, 'assistantName', 60) || 'Asistente',
@@ -134,7 +148,7 @@ if (Astro.request.method === 'POST') {
         <div class="form-row">
           <label for="timezone">Zona horaria</label>
           <select class="field" id="timezone" name="timezone">
-            {ZONES.map((zone) => <option value={zone} selected={zone === business.timezone}>{zone.replace('America/', '').replace('Europe/', '').replace(/_/g, ' ')}</option>)}
+            {ZONES.map((zone) => <option value={zone} selected={zone === business.timezone}>{ZONE_LABELS[zone]}</option>)}
           </select>
         </div>
       </div>

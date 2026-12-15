@@ -11,5 +11,6 @@
 - Never read or commit `.env`, `data/` or `apps/web/.clerk/`: they hold secrets and
   WhatsApp session keys.
 - Tests and fixtures use invented businesses and numbers only, never real ones.
-- UI copy is Spanish (Colombia), short and friendly. Code, comments and commits are
-  English.
+- Mexico is the main market. UI copy is Mexican Spanish, short and friendly; examples use
+  Mexican numbers (+52), pesos and addresses. Bare 10-digit phones are read as Mexican.
+- Code, comments and commits are English.

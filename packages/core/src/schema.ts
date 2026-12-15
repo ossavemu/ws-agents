@@ -69,7 +69,7 @@ export const businesses = sqliteTable('businesses', {
   extraInstructions: text('extra_instructions').notNull().default(''),
   botEnabled: integer('bot_enabled', { mode: 'boolean' }).notNull().default(true),
   bookingEnabled: integer('booking_enabled', { mode: 'boolean' }).notNull().default(true),
-  timezone: text('timezone').notNull().default('America/Bogota'),
+  timezone: text('timezone').notNull().default('America/Mexico_City'),
   slotMinutes: integer('slot_minutes').notNull().default(30),
   /** Billing state for direct customers; see access.ts. Franchise shops follow their franchise. */
   status: text('status', { enum: ['trial', 'active', 'suspended'] })

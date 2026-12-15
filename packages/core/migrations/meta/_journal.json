@@ -43,6 +43,13 @@
       "when": 1797350553791,
       "tag": "0005_opposite_tusk",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797357919769,
+      "tag": "0006_next_smasher",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 ---
-import { digitsOnly, isValidPhone } from '@ws-agents/core/phone'
+import { isValidPhone, normalizePhone } from '@ws-agents/core/phone'
 import Buddy from '../../components/Buddy.astro'
 import Icon from '../../components/Icon.astro'
 import Base from '../../layouts/Base.astro'
@@ -32,7 +32,7 @@ if (Astro.request.method === 'POST') {
       offering: values.offering ?? '',
       hours: values.hours ?? '',
       address: values.address ?? '',
-      ownerPhone: digitsOnly(values.ownerPhone ?? ''),
+      ownerPhone: normalizePhone(values.ownerPhone ?? ''),
       assistantName: values.assistantName || 'Asistente',
     })
     return Astro.redirect('/app/whatsapp')
@@ -100,8 +100,8 @@ const lessons: Lesson[] = [
   },
   {
     key: 'ownerPhone',
-    say: 'Última: ¿a qué WhatsApp tuyo te aviso cuando alguien reserve?',
-    skill: 'Avisarte de cada reserva',
+    say: 'Última, y es opcional: si tienes otro WhatsApp aparte del del negocio, ¿te aviso ahí cuando alguien reserve?',
+    skill: 'Avisarte de cada reserva (opcional)',
     customer: 'Quiero reservar para mañana.',
     reply: '¡Listo! Ya le avisé a {name} y te confirmo en un momento.',
     optional: true,
@@ -139,11 +139,11 @@ const has = (key: string) => Boolean(values[key]?.trim())
                 <input class="ob-input" id="assistantName" name="assistantName" value={values.assistantName} placeholder="Ej. Lucía" aria-label="Nombre de tu asistente" />
               )}
               {lesson.key === 'description' && (
-                <textarea class="ob-input" id="description" name="description" rows="3" aria-label="Qué hace tu negocio" placeholder="Ej. Panadería de barrio con pan artesanal y tortas por encargo.">{values.description}</textarea>
+                <textarea class="ob-input" id="description" name="description" rows="3" aria-label="Qué hace tu negocio" placeholder="Ej. Panadería de la colonia con pan dulce y pasteles por encargo.">{values.description}</textarea>
               )}
               {lesson.key === 'offering' && (
                 <>
-                  <textarea class="ob-input" id="offering" name="offering" rows="5" aria-label="Productos o servicios, con precios" placeholder={'Ej.\nPan francés: $500\nTorta de chocolate (8 porciones): $25.000\nDomicilio en el barrio: gratis'}>{values.offering}</textarea>
+                  <textarea class="ob-input" id="offering" name="offering" rows="5" aria-label="Productos o servicios, con precios" placeholder={'Ej.\nConcha: $15\nPastel de chocolate (8 porciones): $350\nEnvío a domicilio en la colonia: gratis'}>{values.offering}</textarea>
                   <p class="hint">Uno por línea. Lo puedes ampliar después.</p>
                   <p class="ob-lint" aria-live="polite" hidden></p>
                   <div class="ob-upload">
@@ -171,13 +171,13 @@ const has = (key: string) => Boolean(values[key]?.trim())
               {lesson.key === 'hours' && (
                 <>
                   <input class="ob-input" id="hours" name="hours" value={values.hours} placeholder="Ej. Lunes a sábado de 6 a.m. a 8 p.m." aria-label="Horario" />
-                  <input class="ob-input" id="address" name="address" autocomplete="street-address" value={values.address} placeholder="Dirección. Ej. Calle 10 # 20-30, Centro" aria-label="Dirección" />
+                  <input class="ob-input" id="address" name="address" autocomplete="street-address" value={values.address} placeholder="Dirección. Ej. Av. Juárez 120, Col. Centro" aria-label="Dirección" />
                 </>
               )}
               {lesson.key === 'ownerPhone' && (
                 <>
                   <input class="ob-input" id="ownerPhone" name="ownerPhone" type="tel" inputmode="tel" autocomplete="tel" value={values.ownerPhone} placeholder="52 55 1234 5678" aria-label="Tu WhatsApp personal" aria-describedby="ownerPhone-hint" />
-                  <p class="hint" id="ownerPhone-hint">Tu número propio, no el del negocio: con ese no te respondo como a un cliente.</p>
+                  <p class="hint" id="ownerPhone-hint">Opcional. Un número tuyo distinto al del negocio. Si no tienes otro, toca Saltar: verás las reservas en tu Agenda.</p>
                 </>
               )}
               {lesson.chips && (

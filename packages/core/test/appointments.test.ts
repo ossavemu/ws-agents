@@ -9,9 +9,9 @@ import { createDb, migrateDb } from '../src/db.ts'
 import type { Business } from '../src/schema.ts'
 import { availability, businesses } from '../src/schema.ts'
 
-// Synthetic shop. Monday 2026-12-14, 08:00 in Bogotá.
-const NOW = zonedToUtc('2026-12-14', 8 * 60, 'America/Bogota')
-const TEN = zonedToUtc('2026-12-14', 10 * 60, 'America/Bogota')
+// Synthetic shop. Monday 2026-12-14, 08:00 in Mexico City, the default zone.
+const NOW = zonedToUtc('2026-12-14', 8 * 60, 'America/Mexico_City')
+const TEN = zonedToUtc('2026-12-14', 10 * 60, 'America/Mexico_City')
 let dir: string
 let db: Db
 let business: Business
@@ -25,6 +25,10 @@ beforeAll(async () => {
     .insert(availability)
     .values(defaultWindows().map((window, i) => ({ id: `w${i}`, businessId: 'b1', ...window })))
   business = (await db.query.businesses.findFirst())!
+})
+
+it('gives a new business the Mexico City time zone', () => {
+  expect(business.timezone).toBe('America/Mexico_City')
 })
 
 afterAll(() => {
@@ -55,9 +59,9 @@ describe('bookSlot', () => {
   })
 
   it('refuses a time outside the weekly hours or too soon', async () => {
-    const lunch = zonedToUtc('2026-12-14', 13 * 60, 'America/Bogota')
-    const tooSoon = zonedToUtc('2026-12-14', 8 * 60 + 30, 'America/Bogota')
-    const offGrid = zonedToUtc('2026-12-14', 11 * 60 + 15, 'America/Bogota')
+    const lunch = zonedToUtc('2026-12-14', 13 * 60, 'America/Mexico_City')
+    const tooSoon = zonedToUtc('2026-12-14', 8 * 60 + 30, 'America/Mexico_City')
+    const offGrid = zonedToUtc('2026-12-14', 11 * 60 + 15, 'America/Mexico_City')
     for (const startsAt of [lunch, tooSoon, offGrid]) {
       await expect(bookSlot(db, { ...base(), startsAt })).resolves.toEqual({ ok: false, reason: 'unavailable' })
     }
