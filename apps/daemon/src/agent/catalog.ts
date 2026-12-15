@@ -1,6 +1,7 @@
 import readXlsxFile from 'read-excel-file/node'
 import type { Logger } from 'pino'
 import type { LlmConfig } from '../config.ts'
+import { OPENAI_URL, type OpenAiSetup } from './llm.ts'
 import { geminiGenerate, type GeminiPart } from './media.ts'
 
 /** One product or service as read from the owner's file. The owner reviews every one. */
@@ -78,6 +79,8 @@ export type CatalogConfig = LlmConfig & {
   dailyPerKey: number
   /** Gemini, used when no OpenRouter model answers. Empty key: no fallback. */
   google: { apiKey: string; models: string[] }
+  /** OpenAI, tried first when its key is set and today's budget is not spent. */
+  openai?: OpenAiSetup | null
 }
 
 /** Gemini reads the PDF or photo inline, so the OpenRouter parts map one to one. */
@@ -122,7 +125,46 @@ export function createCatalogReader(
     }
   }
 
+  /** OpenAI reads PDFs and photos natively, in the same message parts. */
+  const askOpenAi = async (parts: Part[]) => {
+    const openai = config.openai
+    if (!openai?.apiKey || (openai.budget && !openai.budget.available())) return null
+    for (const model of openai.models) {
+      try {
+        const response = await fetchFn(`${OPENAI_URL}/chat/completions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${openai.apiKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'user', content: parts }],
+            max_completion_tokens: 16_000,
+            reasoning_effort: 'none',
+          }),
+          signal: AbortSignal.timeout(Math.max(config.timeoutMs, 120_000)),
+        })
+        if (!response.ok) {
+          logger.warn({ model, status: response.status }, 'OpenAI did not read the catalog')
+          if (response.status === 401 || response.status === 403) return null
+          continue
+        }
+        const data = (await response.json()) as {
+          choices?: { message?: { content?: string | null }; finish_reason?: string }[]
+          usage?: { total_tokens?: number }
+        }
+        openai.budget?.add(data.usage?.total_tokens ?? 0)
+        const choice = data.choices?.[0]
+        const text = choice?.message?.content?.trim() ?? ''
+        if (text) return { text, model, truncated: choice?.finish_reason === 'length' }
+      } catch (error) {
+        logger.warn({ model, error: error instanceof Error ? error.name : 'error' }, 'OpenAI did not read the catalog')
+      }
+    }
+    return null
+  }
+
   const ask = async (parts: Part[], models: string[], plugins: unknown[] | undefined) => {
+    const first = await askOpenAi(parts)
+    if (first) return first
     try {
       return await askOpenRouter(parts, models, plugins)
     } catch (error) {

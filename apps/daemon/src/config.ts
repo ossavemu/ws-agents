@@ -18,6 +18,11 @@ export type Config = {
   databaseAuthToken: string | undefined
   publicAppUrl: string
   llm: LlmConfig
+  /**
+   * OpenAI, tried before OpenRouter when OPENAI_API_KEY is set. `dailyTokens` stays under
+   * the complimentary daily tokens of organizations that share traffic with OpenAI.
+   */
+  openai: { apiKey: string; models: string[]; dailyTokens: number; usageFile: string }
   media: MediaConfig
   /** Messages a customer sends within this window are answered together. */
   debounceMs: number
@@ -60,6 +65,12 @@ export const DEFAULT_CATALOG_MODELS = [
   'google/gemma-4-26b-a4b-it:free',
 ] as const
 
+/**
+ * OpenAI models for customer chats, from the small group of the complimentary daily tokens
+ * (2.5M tokens a day on the Build plan). Checked on 2026-12-15 with the sales evaluation.
+ */
+export const DEFAULT_OPENAI_MODELS = ['gpt-5.4-mini', 'gpt-5.6-luna'] as const
+
 /** Gemini models, fastest first. Checked on 2026-12-15: flash-lite answered in under 1.5 s. */
 export const DEFAULT_GOOGLE_MODELS = [
   'gemini-flash-lite-latest',
@@ -89,7 +100,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .filter(Boolean)
   const models = listed.length > 0 ? listed : [...DEFAULT_MODELS]
   // OpenRouter's own free router picks any free model that is up: the last resort.
-  if (env.LLM_BASE_URL?.includes('openrouter.ai') !== false && !models.includes(FREE_ROUTER)) {
+  // OpenRouter now sits behind OpenAI: FALLBACK_* are its names, LLM_* still work.
+  const routerUrl = env.FALLBACK_BASE_URL || env.LLM_BASE_URL
+  if (routerUrl?.includes('openrouter.ai') !== false && !models.includes(FREE_ROUTER)) {
     models.push(FREE_ROUTER)
   }
   return {
@@ -101,10 +114,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseAuthToken: env.DATABASE_AUTH_TOKEN || undefined,
     publicAppUrl: (env.PUBLIC_APP_URL ?? 'http://localhost:4321').replace(/\/$/, ''),
     llm: {
-      baseUrl: (env.LLM_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(/\/$/, ''),
-      apiKey: env.LLM_API_KEY ?? '',
+      baseUrl: (routerUrl || 'https://openrouter.ai/api/v1').replace(/\/$/, ''),
+      apiKey: env.FALLBACK_API_KEY || env.LLM_API_KEY || '',
       models,
       timeoutMs: intFrom(env.LLM_TIMEOUT_MS, 45_000),
+    },
+    openai: {
+      apiKey: env.OPENAI_API_KEY ?? '',
+      models: listFrom(env.OPENAI_MODELS, DEFAULT_OPENAI_MODELS),
+      dailyTokens: intFrom(env.OPENAI_DAILY_TOKENS, 2_000_000),
+      usageFile: fromRoot(env.OPENAI_USAGE_FILE ?? 'data/openai-tokens.json'),
     },
     media: {
       googleApiKey: env.GOOGLE_API_KEY ?? '',

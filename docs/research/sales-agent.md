@@ -117,6 +117,20 @@ when OpenRouter is down. One full run with `--sim` exhausted it for the day. The
 one run per scenario, and simulated customers run one at a time. A separate key for evaluations would
 remove the conflict.
 
+### Model comparison, 2026-12-15 (42 scenarios, 2 runs each)
+
+| Assistant model                         | pass^2 | pass@1 | Errors | p50 / p90 latency |
+| --------------------------------------- | ------ | ------ | ------ | ----------------- |
+| OpenRouter free chain, Gemini behind it | 31/42  | -      | 15     | -                 |
+| `gpt-5.4-mini` (OpenAI)                 | 40/42  | 98%    | 0      | 1.0 s / 1.3 s     |
+| `gpt-5.6-luna` (OpenAI)                 | 40/42  | 96%    | 0      | 1.1 s / 1.6 s     |
+
+The free chain's errors were all rate limits (HTTP 429). Both OpenAI runs together used about
+186,000 tokens. OpenAI is now the first choice, `gpt-5.4-mini` then `gpt-5.6-luna`, within
+`OPENAI_DAILY_TOKENS` (2,000,000 by default, below the 2.5M complimentary tokens a day of the
+small models for organizations that share traffic). A request that crosses that limit is billed
+in full, so the daemon stops before it and the next provider answers.
+
 ## 7. Open questions
 
 - **Quotes with inclusions and validity** ("incluye lavado", "precio válido hasta el viernes") need

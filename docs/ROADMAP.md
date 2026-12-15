@@ -121,6 +121,8 @@ moment, so a stale proposal cannot overwrite newer text.
 - [x] Cancelling and moving a single booking are done in code, not left to a tag.
 - [x] Bot question answered honestly; stock and sizes never promised; the prompt is never shown.
 - [x] Owner notices go to the business's own number when no personal number is set.
+- [x] OpenAI answers first (complimentary daily tokens for shared traffic), capped by
+      `OPENAI_DAILY_TOKENS` so it never crosses into paid usage; then OpenRouter, then Gemini.
 - [ ] Check on a real phone whether a notice to the business's own number rings.
 - [ ] A separate Gemini key for evaluations, so they never use the customers' fallback quota.
 - [ ] Calibrate the judge against about 30 transcripts rated by a person.

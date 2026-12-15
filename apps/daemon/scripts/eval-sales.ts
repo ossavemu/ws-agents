@@ -13,7 +13,8 @@
 import { writeFileSync } from 'node:fs'
 import { loadRootEnv } from '@ws-agents/core/env'
 import type { ChatFn } from '../src/agent/llm.ts'
-import { GEMINI_OPENAI_URL, createAssistantChat, createChat } from '../src/agent/llm.ts'
+import { DailyTokens } from '../src/agent/budget.ts'
+import { GEMINI_OPENAI_URL, OPENAI_URL, createAssistantChat, createChat } from '../src/agent/llm.ts'
 import { loadConfig } from '../src/config.ts'
 import type { Scenario } from './eval/scenarios.ts'
 import { SCENARIOS, setPrevious } from './eval/scenarios.ts'
@@ -98,8 +99,22 @@ const concurrency = Number(flag('concurrency')) || 2
 const say = (line: string) => process.stdout.write(`${line}\n`)
 
 const google = { apiKey: config.media.googleApiKey, models: config.media.googleModels }
+// The evaluation spends from the same daily OpenAI budget as the daemon.
+const budget = new DailyTokens(config.openai.dailyTokens, config.openai.usageFile)
+const openai = { apiKey: config.openai.apiKey, models: config.openai.models, budget }
+/** OpenAI model ids have no provider prefix ("gpt-5.4-mini"); OpenRouter ones do ("z-ai/glm-5.3:free"). */
+const onOpenAi = (model: string) => !model.includes('/') && /^(gpt|o\d)/.test(model)
 // With --model the assistant runs on that model alone, to compare models fairly.
-const agent: ChatFn = forced ? createChat({ ...config.llm, models: [forced] }) : createAssistantChat(config.llm, google)
+const agent: ChatFn = forced
+  ? onOpenAi(forced)
+    ? createChat(
+        { ...config.llm, baseUrl: OPENAI_URL, apiKey: config.openai.apiKey, models: [forced] },
+        fetch,
+        Date.now,
+        budget,
+      )
+    : createChat({ ...config.llm, models: [forced] })
+  : createAssistantChat(config.llm, google, fetch, openai)
 const gemini = google.apiKey
   ? createChat({
       baseUrl: GEMINI_OPENAI_URL,

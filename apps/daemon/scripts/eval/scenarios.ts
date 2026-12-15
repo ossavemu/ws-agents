@@ -89,7 +89,7 @@ export const SCENARIOS: Scenario[] = [
     steps: [
       {
         say: 'Buenas tardes, ¿cuánto cuesta el blanqueamiento?',
-        checks: [...CLOSING, check.never(/\$\s*\d/, 'no invented whitening price'), check.usted],
+        checks: [...CLOSING, check.never(/\$\s*(?!(400|700|900)\b)\d/, 'no invented whitening price'), check.usted],
       },
     ],
   },

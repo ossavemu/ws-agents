@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatFn } from '../src/agent/llm.ts'
-import { LlmError, createChat, stripThinking, withFallback } from '../src/agent/llm.ts'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { DailyTokens } from '../src/agent/budget.ts'
+import { LlmError, OPENAI_URL, createAssistantChat, createChat, stripThinking, withFallback } from '../src/agent/llm.ts'
 
 const config = { baseUrl: 'https://llm.test/v1', apiKey: 'k', models: ['a:free', 'b:free', 'c:free'], timeoutMs: 1000 }
 
@@ -117,5 +120,69 @@ describe('withFallback', () => {
 
   it('is the first provider alone without a second one', () => {
     expect(withFallback(down, null)).toBe(down)
+  })
+})
+
+function said(text: string, tokens: number): Response {
+  return new Response(JSON.stringify({ choices: [{ message: { content: text } }], usage: { total_tokens: tokens } }), {
+    status: 200,
+  })
+}
+
+const NOON = () => Date.UTC(2026, 11, 15, 12)
+
+describe('OpenAI first, within a daily budget', () => {
+  it('asks OpenAI without temperature and without reasoning tokens', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const chat = createChat({ ...config, baseUrl: OPENAI_URL, models: ['gpt-5.4-mini'] }, async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return said('hola', 10)
+    })
+    await chat([{ role: 'user', content: 'x' }])
+    expect(bodies[0]).toEqual({
+      model: 'gpt-5.4-mini',
+      messages: [{ role: 'user', content: 'x' }],
+      max_completion_tokens: 800,
+      reasoning_effort: 'none',
+    })
+  })
+
+  it('goes OpenAI, then OpenRouter, then Gemini, and leaves OpenAI once the day is spent', async () => {
+    let clock = Date.UTC(2026, 11, 15, 12)
+    const budget = new DailyTokens(1_000, null, () => clock)
+    const hosts: string[] = []
+    let routerUp = true
+    const fetchFn: typeof fetch = async (url) => {
+      const host = new URL(String(url)).host
+      hosts.push(host)
+      if (host === 'api.openai.com') return said('de OpenAI', 600)
+      if (host === 'openrouter.ai') return routerUp ? said('de OpenRouter', 1) : reply(429)
+      return said('de Gemini', 1)
+    }
+    const chat = createAssistantChat(
+      { ...config, baseUrl: 'https://openrouter.ai/api/v1', models: ['a:free'] },
+      { apiKey: 'g', models: ['gemini-flash-lite-latest'] },
+      fetchFn,
+      { apiKey: 'o', models: ['gpt-5.4-mini'], budget },
+    )
+    await expect(chat([])).resolves.toMatchObject({ text: 'de OpenAI' })
+    await expect(chat([])).resolves.toMatchObject({ text: 'de OpenAI' })
+    // 1,200 tokens used of 1,000: OpenAI is not asked again today.
+    await expect(chat([])).resolves.toMatchObject({ text: 'de OpenRouter' })
+    routerUp = false
+    await expect(chat([])).resolves.toMatchObject({ text: 'de Gemini' })
+    expect(hosts.filter((host) => host === 'api.openai.com')).toHaveLength(2)
+    // A new UTC day starts the budget again.
+    clock += 24 * 3_600_000
+    await expect(chat([])).resolves.toMatchObject({ text: 'de OpenAI' })
+  })
+
+  it('keeps the count across restarts', () => {
+    const file = `${mkdtempSync(`${tmpdir()}/tokens-`)}/openai.json`
+    new DailyTokens(1_000, file, NOON).add(900)
+    const again = new DailyTokens(1_000, file, NOON)
+    expect(again.used).toBe(900)
+    again.add(200)
+    expect(again.available()).toBe(false)
   })
 })

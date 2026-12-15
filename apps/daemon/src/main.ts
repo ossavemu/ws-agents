@@ -3,6 +3,7 @@ import { createDb, migrateDb } from '@ws-agents/core/db'
 import { loadRootEnv } from '@ws-agents/core/env'
 import pino from 'pino'
 import { createCatalogReader } from './agent/catalog.ts'
+import { DailyTokens } from './agent/budget.ts'
 import { createAssistantChat } from './agent/llm.ts'
 import { createMediaReader } from './agent/media.ts'
 import { loadConfig } from './config.ts'
@@ -17,9 +18,20 @@ const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' })
 const db = createDb(config.databaseUrl, config.databaseAuthToken)
 await migrateDb(db)
 
-if (!config.llm.apiKey) {
-  logger.warn('LLM_API_KEY is empty: the assistant will send a holding reply instead of answering.')
+if (!config.llm.apiKey && !config.openai.apiKey && !config.media.googleApiKey) {
+  logger.warn('No LLM key is set: the assistant will send a holding reply instead of answering.')
 }
+// One budget for every OpenAI call (chats and price lists): free daily tokens, never paid ones.
+const openaiTokens = new DailyTokens(config.openai.dailyTokens, config.openai.usageFile)
+const openai = { apiKey: config.openai.apiKey, models: config.openai.models, budget: openaiTokens }
+logger.info(
+  {
+    openai: Boolean(config.openai.apiKey),
+    openrouter: Boolean(config.llm.apiKey),
+    gemini: Boolean(config.media.googleApiKey),
+  },
+  'assistant models',
+)
 
 logger.info(
   { voiceNotes: Boolean(config.media.deepgramApiKey), imagesAndDocuments: Boolean(config.media.googleApiKey) },
@@ -28,7 +40,12 @@ logger.info(
 
 const manager = new SessionManager({
   store: new Store(db),
-  chat: createAssistantChat(config.llm, { apiKey: config.media.googleApiKey, models: config.media.googleModels }),
+  chat: createAssistantChat(
+    config.llm,
+    { apiKey: config.media.googleApiKey, models: config.media.googleModels },
+    fetch,
+    openai,
+  ),
   media: createMediaReader(config.media, logger.child({ module: 'media' })),
   sessionsDir: config.sessionsDir,
   logger,
@@ -47,6 +64,7 @@ const catalog = createCatalogReader(
     ...config.llm,
     ...config.catalog,
     google: { apiKey: config.media.googleApiKey, models: config.media.googleModels },
+    openai,
   },
   logger.child({ module: 'catalog' }),
 )

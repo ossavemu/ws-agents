@@ -3,7 +3,7 @@
  * HTTP status, never the keys. Run with: pnpm --filter @ws-agents/daemon keys:check
  */
 import { loadRootEnv } from '@ws-agents/core/env'
-import { createChat } from '../src/agent/llm.ts'
+import { OPENAI_URL, createChat } from '../src/agent/llm.ts'
 import { describe, transcribe } from '../src/agent/media.ts'
 import { loadConfig } from '../src/config.ts'
 
@@ -51,6 +51,15 @@ async function check(name: string, configured: boolean, run: () => Promise<strin
 }
 
 const results = [
+  await check('OpenAI (OPENAI_API_KEY)', Boolean(config.openai.apiKey), async () => {
+    const answer = await createChat({
+      ...config.llm,
+      baseUrl: OPENAI_URL,
+      apiKey: config.openai.apiKey,
+      models: config.openai.models,
+    })([{ role: 'user', content: 'Responde solo: listo' }])
+    return `answered with ${answer.model}`
+  }),
   await check('OpenRouter (LLM_API_KEY)', Boolean(config.llm.apiKey), async () => {
     const answer = await createChat(config.llm)([{ role: 'user', content: 'Responde solo: listo' }])
     return `answered with ${answer.model}`

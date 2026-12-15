@@ -40,7 +40,8 @@ pnpm install
 cp .env.example .env
 # Set DAEMON_SECRET to a random value of 32+ characters:
 #   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
-# Set LLM_API_KEY to an OpenRouter key (https://openrouter.ai/keys). Free models work.
+# Set OPENAI_API_KEY (https://platform.openai.com/api-keys) and/or FALLBACK_API_KEY, an
+# OpenRouter key (https://openrouter.ai/keys) whose free models work too.
 pnpm db:migrate
 pnpm dev
 ```
@@ -50,7 +51,8 @@ pnpm dev
   from the banner in the corner and copy the keys into `.env`.
 - Daemon: <http://127.0.0.1:4010>, bound to localhost only.
 
-Without `LLM_API_KEY` everything works except the assistant's answers: it sends a
+The assistant asks OpenAI first, within `OPENAI_DAILY_TOKENS` a day, then OpenRouter, then
+Gemini. With none of the keys everything works except the assistant's answers: it sends a
 short holding reply instead. Check the keys you set with
 `pnpm --filter @ws-agents/daemon keys:check` (prints OK or FAIL, never the keys).
 
@@ -77,7 +79,8 @@ important ones:
 | `DATABASE_URL`, `DATABASE_AUTH_TOKEN`              | both    | `file:data/app.db` locally, `libsql://…` for Turso    |
 | `DAEMON_SECRET`                                    | both    | Shared bearer secret, 32+ characters                  |
 | `DAEMON_URL`                                       | web     | Where the web app reaches the daemon                  |
-| `LLM_API_KEY`, `LLM_MODELS`                        | daemon  | OpenRouter key and a fallback chain of `:free` models |
+| `OPENAI_API_KEY`, `OPENAI_MODELS`                  | daemon  | First choice; `OPENAI_DAILY_TOKENS` caps a day        |
+| `FALLBACK_API_KEY`, `LLM_MODELS`                   | daemon  | OpenRouter key and a fallback chain of `:free` models |
 | `PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | web     | Empty = keyless dev mode                              |
 | `PUBLIC_APP_URL`                                   | both    | Used in booking links the assistant shares            |
 
