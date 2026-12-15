@@ -30,9 +30,12 @@ if (Astro.request.method === 'POST') {
   } else if (!EMAIL.test(values.email)) {
     error = 'Escribe el correo del dueño: con ese correo recibirá su acceso.'
   } else {
-    const business = await createBusiness(null, { name: values.name, franchiseId: franchise.id, status: 'active' })
-    await createInvite(business.id, values.email, who.userId)
-    return Astro.redirect(`/franquicia/negocios/${business.id}?nuevo=1`)
+    const business = await createBusiness(null, { name: values.name, franchiseId: franchise.id, status: 'active' }, franchise.maxSessions)
+    if (business) {
+      await createInvite(business.id, values.email, who.userId)
+      return Astro.redirect(`/franquicia/negocios/${business.id}?nuevo=1`)
+    }
+    error = `Ya usas tus ${franchise.maxSessions} sesiones. Pide más a Clientfy para agregar otro negocio.`
   }
 }
 
@@ -90,11 +93,15 @@ const online = rows.filter((row) => row.wa === 'open').length
       </div>
     </section>
 
-    <details class="card" open={rows.length === 0 || Boolean(error)}>
-      <summary class="t-headline" style="cursor:pointer; min-height:44px; display:flex; align-items:center; gap: var(--space-2);"><Icon name="plus" size={20} />Nuevo negocio</summary>
-      {full ? (
-        <p class="t-subhead muted" style="margin-top: var(--space-3);">Ya usas todas tus sesiones. Pide más a Clientfy para agregar otro negocio.</p>
-      ) : (
+    {full ? (
+      <section class="card stack-sm" aria-labelledby="sin-cupo">
+        {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+        <h2 id="sin-cupo" class="t-headline">No quedan sesiones libres</h2>
+        <p class="t-subhead muted">Pide más a Clientfy para agregar otro negocio.</p>
+      </section>
+    ) : (
+      <details class="card" open={rows.length === 0 || Boolean(error)}>
+        <summary class="t-headline" style="cursor:pointer; min-height:44px; display:flex; align-items:center; gap: var(--space-2);"><Icon name="plus" size={20} />Nuevo negocio</summary>
         <form method="post" class="stack" style="margin-top: var(--space-3);">
           {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
           <div class="form-row">
@@ -108,7 +115,7 @@ const online = rows.filter((row) => row.wa === 'open').length
           </div>
           <button class="btn btn--prominent btn--block" type="submit">Crear e invitar</button>
         </form>
-      )}
-    </details>
+      </details>
+    )}
   </div>
 </AppShell>

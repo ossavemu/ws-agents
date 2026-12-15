@@ -56,7 +56,8 @@ const [[clientCount], [todayMessages], upcoming, recent, franchise] = await Prom
 ])
 const access = accessOf(business, franchise, now)
 
-
+// A suspended business cannot start a WhatsApp session (the daemon answers 403).
+const suspended = access.state === 'suspended'
 const live = status === 'open' && business.botEnabled
 const headline = !daemonOnline
   ? 'El servicio de WhatsApp no responde'
@@ -75,10 +76,15 @@ const detail = !daemonOnline
     ? business.botEnabled
       ? 'Responde al instante. Si escribes tú en un chat, se hace a un lado por un rato.'
       : 'Tus clientes no reciben respuestas automáticas. Actívalo en Asistente.'
-    : 'Vincúlalo en un minuto con un código, desde tu celular.'
+    : suspended
+      ? 'Podrás vincularlo cuando se reactive tu servicio.'
+      : 'Vincúlalo en un minuto con un código, desde tu celular.'
 ---
 <AppShell title="Inicio" tab="inicio" subtitle={business.name}>
   <div class="stack">
+    {access.source === 'franchise' && access.state === 'suspended' && (
+      <p class="notice" data-tone="warn">Tu servicio está pausado. Habla con quien te dio Clientfy.</p>
+    )}
     <section class="status-card" aria-live="polite">
       <div class="status-line">
         <span class="status-dot" data-state={live ? 'open' : status}></span>
@@ -88,7 +94,7 @@ const detail = !daemonOnline
         <h2 class="assistant-name">{headline}</h2>
         <p class="t-subhead muted">{detail}</p>
       </div>
-      {status !== 'open' && daemonOnline && (
+      {status !== 'open' && daemonOnline && !suspended && (
         <a class="btn btn--prominent btn--block" href="/app/whatsapp"><Icon name="phone" />Vincular WhatsApp</a>
       )}
       {status === 'open' && (
@@ -118,9 +124,6 @@ const detail = !daemonOnline
         {access.state === 'expired' && <p class="t-subhead">Terminó tu prueba: {business.assistantName} ya no responde. Escríbenos para activar tu plan.</p>}
         {access.state === 'suspended' && <p class="t-subhead">{business.assistantName} no está respondiendo. Escríbenos para reactivarla.</p>}
       </section>
-    )}
-    {access.source === 'franchise' && access.state === 'suspended' && (
-      <p class="notice" data-tone="warn">Tu servicio está pausado. Habla con quien te dio Clientfy.</p>
     )}
 
     <section aria-labelledby="citas">

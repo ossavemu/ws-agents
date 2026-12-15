@@ -59,7 +59,9 @@ owner once on WhatsApp. A suspended business cannot start a WhatsApp session.
 ## Seats
 
 A franchise's seat count is the number of businesses with its `franchise_id`. The
-franchisee cannot create a business past `max_sessions`. Lowering the limit below the
+franchisee cannot create a business past `max_sessions`. The shop is inserted first and
+the seats counted after; a shop past the limit in creation order removes itself, so
+requests at the same instant cannot overfill a franchise. Lowering the limit below the
 current count does not remove anything; it only blocks new businesses and shows a
 warning to both sides.
 
@@ -121,16 +123,17 @@ Built:
 Checked: `pnpm check` (lint, format, types, 33 core + 71 daemon tests, build); the
 admin list and the owner's Inicio load in the browser for the test users.
 
-Not checked yet: the end-to-end run of the whole flow (admin creates a franchise,
-franchisee creates shops up to the limit, invite accepted, wrong account refused,
-forged cookie ignored, franchise paused and resumed). The script exists outside the
-repo and stopped on a bug in the script itself before testing the app; run it again
-before relying on these flows.
+Checked end to end in the browser (2026-12-15, 26 checks, synthetic Clerk test users):
+admin creates a franchise with 2 seats; the franchisee lands on `/franquicia`, creates
+shops up to the limit and a posted third one is refused; two concurrent posts for the
+last seat create exactly one shop; "Administrar" with banner, the franchisee saves the
+assistant and leaves; another account is refused on the invite; the owner accepts and
+sees what the franchisee saved; a forged `ws_biz` cookie is ignored; the owner cannot
+open `/franquicia` nor the franchisee `/admin`; pausing the franchise shows on the
+owner's Inicio, without the "Vincular WhatsApp" button; reactivating works.
 
 Known gaps:
 
 - Payments (by design). "Escríbenos para activar tu plan" has no contact channel yet,
   and the landing's "Franquicias · Hablemos" button goes to sign-up.
-- Two franchise requests at the same instant could create one business over the seat
-  limit (the count is checked, not locked).
 - Moving a shop between franchises, removing a shop from a franchise.

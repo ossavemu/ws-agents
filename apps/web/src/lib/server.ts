@@ -6,7 +6,7 @@ import type { Db } from '@ws-agents/core/db'
 import { loadRootEnv } from '@ws-agents/core/env'
 import type { Business } from '@ws-agents/core/schema'
 import { availability, businesses } from '@ws-agents/core/schema'
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { slugify } from './text.ts'
 
 let db: Db | undefined
@@ -55,29 +55,47 @@ export async function uniqueSlug(name: string): Promise<string> {
   return `${base}-${newId().slice(0, 8)}`
 }
 
-/** A new business. Direct sign-ups start a trial; pass `franchiseId` for a franchise shop. */
+/**
+ * A new business. Direct sign-ups start a trial; pass `franchiseId` for a franchise shop.
+ * With `seatLimit`, returns `null` when the franchise has no seat left. The row is
+ * inserted first and the seats are counted after, so two requests at the same instant
+ * cannot both pass a stale count: if the franchise ends up over the limit, the shops
+ * past it in creation order remove themselves. No lock is held: the local libSQL
+ * client has no busy timeout, so a write transaction would fail instead of waiting.
+ */
 export async function createBusiness(
   ownerId: string | null,
   fields: Partial<Business> & { name: string },
-): Promise<Business> {
+  seatLimit?: number,
+): Promise<Business | null> {
+  const store = getDb()
   const id = newId()
   const now = Date.now()
   const slug = await uniqueSlug(fields.name)
-  await getDb()
-    .insert(businesses)
-    .values({
-      trialEndsAt: fields.franchiseId ? null : trialEnd(now),
-      ...fields,
-      id,
-      ownerId,
-      slug,
-      createdAt: now,
-      updatedAt: now,
-    })
-  await getDb()
+  await store.insert(businesses).values({
+    trialEndsAt: fields.franchiseId ? null : trialEnd(now),
+    ...fields,
+    id,
+    ownerId,
+    slug,
+    createdAt: now,
+    updatedAt: now,
+  })
+  if (seatLimit !== undefined && fields.franchiseId) {
+    const seats = await store
+      .select({ id: businesses.id })
+      .from(businesses)
+      .where(eq(businesses.franchiseId, fields.franchiseId))
+      .orderBy(asc(businesses.createdAt), asc(businesses.id))
+    if (seats.findIndex((seat) => seat.id === id) >= seatLimit) {
+      await store.delete(businesses).where(eq(businesses.id, id))
+      return null
+    }
+  }
+  await store
     .insert(availability)
     .values(defaultWindows().map((window) => ({ ...window, id: newId(), businessId: id })))
-  const created = await getDb().query.businesses.findFirst({ where: eq(businesses.id, id) })
+  const created = await store.query.businesses.findFirst({ where: eq(businesses.id, id) })
   if (!created) {
     throw new Error('Business was not created')
   }
