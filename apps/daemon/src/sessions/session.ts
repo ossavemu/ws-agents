@@ -285,6 +285,10 @@ export class WaSession implements Outbox {
   /** IDs of messages this daemon sent, oldest first. */
   readonly #ownIds = new Set<string>()
 
+  selfPhone(): string {
+    return this.#state.status === 'open' ? (this.#state.phone ?? '') : ''
+  }
+
   async setTyping(jid: string, typing: boolean): Promise<void> {
     const sock = this.#requireOpen()
     await sock.sendPresenceUpdate(typing ? 'composing' : 'paused', jid)

@@ -4,7 +4,7 @@
  * looked up here and handed to the model as a fact.
  */
 import type { Day, Slot } from '@ws-agents/core/booking'
-import { addDays, localDate, weekdayOf } from '@ws-agents/core/booking'
+import { addDays, describeInstant, localDate, weekdayOf } from '@ws-agents/core/booking'
 
 const MONTHS = [
   'enero',
@@ -48,7 +48,7 @@ export function readDate(text: string, now: number, timeZone: string): string | 
   if (/\bpasado manana\b/.test(t)) return addDays(today, 2)
   // "mañana" as a day, not "de la mañana" (the morning).
   if (/\bmanana\b/.test(t.replace(/\b(de|en|por) la manana\b/g, ''))) return addDays(today, 1)
-  if (/\bhoy\b/.test(t)) return today
+  if (/\b(hoy|ahorita|al rato)\b/.test(t)) return today
   const dated =
     /\b(\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/.exec(
       t,
@@ -61,12 +61,37 @@ export function readDate(text: string, now: number, timeZone: string): string | 
     if (date < today) date = `${year! + 1}-${pad(month)}-${pad(day)}`
     return date
   }
+  const numeric = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?\b/.exec(t)
+  if (numeric) {
+    // Day first, as written in Mexico: 18/12 is 18 December.
+    const [year] = today.split('-').map(Number)
+    const day = Number(numeric[1])
+    const month = Number(numeric[2])
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+      const given = numeric[3] ? Number(numeric[3].length === 2 ? `20${numeric[3]}` : numeric[3]) : year!
+      let date = `${given}-${pad(month)}-${pad(day)}`
+      if (!numeric[3] && date < today) date = `${given + 1}-${pad(month)}-${pad(day)}`
+      return date
+    }
+  }
   const weekday = /\b(domingo|lunes|martes|miercoles|jueves|viernes|sabado)\b/.exec(t)
   if (weekday) {
     const wanted = WEEKDAYS[weekday[1]!]!
-    for (let offset = 0; offset < 7; offset += 1) {
+    // "El martes" said on a Tuesday is next week's: today is "hoy".
+    for (let offset = 1; offset <= 7; offset += 1) {
       const date = addDays(today, offset)
       if (weekdayOf(date) === wanted) return date
+    }
+  }
+  // "el 18", "el día 18": that day of this month, or of the next one if it has passed.
+  const dayOnly = /\bel (?:dia )?(\d{1,2})\b(?!\s*(?::|de\b|y\b|pesos|mxn|%|am\b|pm\b|hrs?\b))/.exec(t)
+  if (dayOnly) {
+    const day = Number(dayOnly[1])
+    const [year, month, current] = today.split('-').map(Number)
+    if (day >= 1 && day <= 31) {
+      if (day >= current!) return `${year}-${pad(month!)}-${pad(day)}`
+      const next = month === 12 ? `${year! + 1}-01` : `${year}-${pad(month! + 1)}`
+      return `${next}-${pad(day)}`
     }
   }
   return null
@@ -76,7 +101,14 @@ type SaidTime = { hour: number; minute: number; meridiem: 'am' | 'pm' | null }
 
 /** The hour a text names: "a las 4", "10:30", "4 de la tarde", "5pm", "mediodía". */
 export function readTime(text: string): SaidTime | null {
+  // "4 y media" is 4:30, "4 y cuarto" 4:15 and "cuarto para las 5" 4:45.
   const t = plain(text)
+    .replace(
+      /\bcuarto para (?:las|la) (\d{1,2})\b/g,
+      (_all, hour: string) => `las ${(Number(hour) + 11) % 12 || 12}:45`,
+    )
+    .replace(/\b(\d{1,2}) y media\b/g, '$1:30')
+    .replace(/\b(\d{1,2}) y cuarto\b/g, '$1:15')
   if (/\bmedio ?dia\b/.test(t)) return { hour: 12, minute: 0, meridiem: 'pm' }
   const pattern =
     /(?:\b(?:a las|a la|las|la de las|tipo|como a las)\s+(\d{1,2})(?::(\d{2}))?|\b(\d{1,2}):(\d{2})|\b(\d{1,2})\s*(?=am\b|pm\b|a\.\s?m|p\.\s?m|hrs?\b|de la (?:manana|tarde|noche)))\s*(am|pm|a\.\s?m\.?|p\.\s?m\.?|hrs?|de la (manana|tarde|noche))?/
@@ -114,9 +146,11 @@ export function readSlotRequest(
   now: number,
   timeZone: string,
 ): SlotRequest | null {
-  const said = readTime(incoming)
+  // "Tengo cita mañana a las 10 pero cámbiamela al jueves a las 11": the new time is last.
+  const target = lastClause(incoming)
+  const said = readTime(target)
   if (!said) return null
-  const date = [incoming, ...context].map((text) => readDate(text, now, timeZone)).find(Boolean)
+  const date = [target, incoming, ...context].map((text) => readDate(text, now, timeZone)).find(Boolean)
   if (!date) return null
   const day = days.find((item) => item.date === date)
   const candidates =
@@ -181,4 +215,123 @@ export function readName(text: string): string | null {
   const words = stripped.split(/\s+/)
   if (words.length > 4 || NOT_NAMES.has(plain(stripped))) return null
   return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+}
+
+/** Words that end a name said inside a sentence: "soy Rosa Medina y quiero...". */
+const AFTER_NAME = new Set([
+  'y',
+  'e',
+  'de',
+  'del',
+  'para',
+  'quiero',
+  'quisiera',
+  'necesito',
+  'ocupo',
+  'tengo',
+  'me',
+  'mi',
+  'el',
+  'la',
+  'una',
+  'un',
+  'a',
+  'por',
+  'con',
+  'manana',
+  'hoy',
+])
+
+/** A name given inside a longer message: "soy Rosa Medina, ¿me agendas…?". */
+export function nameIn(text: string): string | null {
+  const match = /\b(?:soy|me llamo|mi nombre es|a nombre de)\s+([^,.;:?!¿¡\d]+)/i.exec(text)
+  if (!match) return null
+  const words: string[] = []
+  for (const word of match[1]!.trim().split(/\s+/)) {
+    if (AFTER_NAME.has(plain(word)) || !/^[\p{L}']{2,}$/u.test(word) || words.length === 3) break
+    words.push(word)
+  }
+  // One word could be anything ("soy nueva"); a first name and a surname is a name.
+  if (words.length < 2) return null
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
+}
+
+/** The part after the last "pero", "mejor" or "cámbiala", when it names a time. */
+export function lastClause(text: string): string {
+  const parts = text.split(/\b(?:pero|mejor|c[aá]mbia\w*|cambiar\w*|mueve\w*|p[aá]sa(?:la|mela|r)\w*|reagend\w*)\b/i)
+  const tail = parts.at(-1) ?? text
+  return parts.length > 1 && readTime(tail) ? tail : text
+}
+
+/** Free slots named in a message, in the order they appear ("hoy 16:00 o mañana 9:00"). */
+export function offeredSlots(message: string, days: Day[], now: number, timeZone: string): Slot[] {
+  const found: { at: number; slot: Slot }[] = []
+  for (const day of days) {
+    for (const slot of day.slots) {
+      const at = message.indexOf(describeInstant(slot.startsAt, timeZone))
+      if (at !== -1) found.push({ at, slot })
+    }
+  }
+  if (found.length > 0) return found.toSorted((a, b) => a.at - b.at).map((item) => item.slot)
+  // Plain "hoy a las 16:00 o mañana a las 10:00": each time belongs to the day said before it.
+  const slots: Slot[] = []
+  let date: string | null = null
+  for (const segment of message.split(/\s+o\s+|,|;/)) {
+    date = readDate(segment, now, timeZone) ?? date
+    const time = /\b(\d{1,2}):(\d{2})\b/.exec(segment)
+    if (!time || !date) continue
+    const clock = `${time[1]!.padStart(2, '0')}:${time[2]}`
+    const slot = days.find((day) => day.date === date)?.slots.find((item) => item.label === clock)
+    if (slot) slots.push(slot)
+  }
+  return slots
+}
+
+/** "El primero", "la segunda", "esa": a pick among the times just offered. */
+export function readChoice(incoming: string, offered: Slot[]): Slot | null {
+  const t = plain(incoming)
+  if (/\b(el|la) (primer[oa]?|1a?)\b|\bprimer[oa] (que|opcion|horario)/.test(t)) return offered[0] ?? null
+  if (/\b(el|la) (segund[oa]|2a?|ultim[oa])\b|\bsegund[oa] (que|opcion|horario)/.test(t)) return offered[1] ?? null
+  if (offered.length === 1 && /\b(esa|ese|esa hora|ese horario|va|sale|si|ok|perfecto|dale)\b/.test(t))
+    return offered[0]!
+  return null
+}
+
+export type DayRequest = { date: string; part: 'manana' | 'tarde' | 'noche' | null; slots: Slot[] }
+
+/**
+ * A day asked for without an hour ("mañana", "el jueves en la tarde"). The day may come
+ * from the chat when the message only says the part of the day ("en la tarde mejor").
+ */
+export function readDayRequest(
+  incoming: string,
+  context: string[],
+  days: Day[],
+  now: number,
+  timeZone: string,
+): DayRequest | null {
+  if (readTime(incoming)) return null
+  const t = plain(incoming)
+  const part = /\b(en|por) la tarde\b|\btarde\b/.test(t)
+    ? 'tarde'
+    : /\b(en|por) la noche\b/.test(t)
+      ? 'noche'
+      : /\b(en|por) la manana\b|\btemprano\b/.test(t)
+        ? 'manana'
+        : null
+  const own = readDate(incoming, now, timeZone)
+  const date = own ?? (part ? context.map((text) => readDate(text, now, timeZone)).find(Boolean) : null)
+  if (!date) return null
+  const day = days.find((item) => item.date === date)
+  const fits = (slot: Slot) => {
+    const minute = toMinute(slot.label)
+    return part === 'manana'
+      ? minute < 12 * 60
+      : part === 'tarde'
+        ? minute >= 13 * 60
+        : part === 'noche'
+          ? minute >= 18 * 60
+          : true
+  }
+  return { date, part, slots: (day?.slots ?? []).filter(fits) }
 }

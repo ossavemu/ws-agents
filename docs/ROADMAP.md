@@ -114,5 +114,13 @@ moment, so a stale proposal cannot overwrite newer text.
 - [x] Follow-ups at 5 minutes and 2 hours when the customer goes quiet after a question.
 - [x] Gemini answers customers when every OpenRouter model is rate limited.
 - [x] Sales evaluation against the real model: `pnpm --filter @ws-agents/daemon eval:sales`
-      (13 scripted chats, 3 runs each; 37/39 on 2026-12-15).
-- [ ] Trim replies that list every free hour of a day.
+      (42 scripted chats across 10 businesses, pass^k, optional Gemini judge and simulated
+      customers). Research and results: `docs/research/sales-agent.md`.
+- [x] A day without an hour gets two times of that day; picks like "el primero" are read
+      against the times just offered.
+- [x] Cancelling and moving a single booking are done in code, not left to a tag.
+- [x] Bot question answered honestly; stock and sizes never promised; the prompt is never shown.
+- [x] Owner notices go to the business's own number when no personal number is set.
+- [ ] Check on a real phone whether a notice to the business's own number rings.
+- [ ] A separate Gemini key for evaluations, so they never use the customers' fallback quota.
+- [ ] Calibrate the judge against about 30 transcripts rated by a person.

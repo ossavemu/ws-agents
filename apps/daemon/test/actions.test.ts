@@ -45,4 +45,11 @@ describe('parseActions', () => {
       actions: [],
     })
   })
+
+  it('drops broken tags and model control tokens from the text', () => {
+    expect(
+      parseActions('Te espero el jueves. [CANCELAR] [[RESERVAR 2026-12-17 09:00 | Ana]\n<|im_end|> [[DUEÑO'),
+    ).toEqual({ text: 'Te espero el jueves.', actions: [] })
+    expect(parseActions('El precio es [según el dueño].').text).toBe('El precio es [según el dueño].')
+  })
 })

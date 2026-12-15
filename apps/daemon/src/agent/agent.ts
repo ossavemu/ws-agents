@@ -22,6 +22,8 @@ import { AGENDA_DAYS, runTurn, withoutInventedPrices } from './turn.ts'
 export type Outbox = {
   sendText(jid: string, text: string): Promise<string | undefined>
   setTyping(jid: string, typing: boolean): Promise<void>
+  /** The linked WhatsApp's own number, or '' while it is not connected. */
+  selfPhone(): string
 }
 
 export type AgentStore = Pick<
@@ -478,11 +480,14 @@ export class Agent {
   }
 
   async #notifyOwner(business: Business, text: string): Promise<void> {
-    if (!business.ownerPhone) {
+    // Without a personal number the notice goes to the business's own chat ("Mensajes para
+    // mí"), so the owner never misses a booking or a customer asking for them.
+    const target = business.ownerPhone || this.#outbox.selfPhone()
+    if (!target) {
       return
     }
     await this.#outbox
-      .sendText(phoneToJid(business.ownerPhone), text)
+      .sendText(phoneToJid(target), text)
       .catch((error: unknown) => this.#logger.warn({ err: error }, 'could not notify the owner'))
   }
 
