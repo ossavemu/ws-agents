@@ -10,13 +10,14 @@
     "./daemon-api": "./src/daemon-api.ts",
     "./env": "./src/env.ts",
     "./appointments": "./src/appointments.ts",
-    "./plans": "./src/plans.ts"
+    "./access": "./src/access.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.ts",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "admin": "node scripts/admin.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

@@ -1,12 +1,58 @@
 import { sql } from 'drizzle-orm'
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 const now = sql`(unixepoch() * 1000)`
+
+/** A B2B customer that resells Clientfy to its own shops, up to `maxSessions` of them. */
+export const franchises = sqliteTable('franchises', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** Person or company that signed the agreement. */
+  legalName: text('legal_name').notNull().default(''),
+  /** RFC, NIT or similar. */
+  taxId: text('tax_id').notNull().default(''),
+  contactEmail: text('contact_email').notNull().default(''),
+  /** How many businesses (one WhatsApp session each) the franchise may have. */
+  maxSessions: integer('max_sessions').notNull().default(1),
+  status: text('status', { enum: ['active', 'suspended'] })
+    .notNull()
+    .default('active'),
+  notes: text('notes').notNull().default(''),
+  createdAt: integer('created_at').notNull().default(now),
+  updatedAt: integer('updated_at').notNull().default(now),
+})
+
+/** People who run a franchise, by email. `userId` is filled on their first sign-in. */
+export const franchiseMembers = sqliteTable(
+  'franchise_members',
+  {
+    franchiseId: text('franchise_id')
+      .notNull()
+      .references(() => franchises.id, { onDelete: 'cascade' }),
+    /** Lowercased; matched only against verified Clerk emails. */
+    email: text('email').notNull(),
+    userId: text('user_id'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (table) => [
+    primaryKey({ columns: [table.franchiseId, table.email] }),
+    index('franchise_members_email_idx').on(table.email),
+  ],
+)
+
+/** Clientfy staff. Added with `pnpm admin:add <email>`; matched against verified Clerk emails. */
+export const admins = sqliteTable('admins', {
+  email: text('email').primaryKey(),
+  createdAt: integer('created_at').notNull().default(now),
+})
 
 /** One shop or small business. Each Clerk user owns at most one for now. */
 export const businesses = sqliteTable('businesses', {
   id: text('id').primaryKey(),
-  ownerId: text('owner_id').notNull().unique(),
+  /** Clerk user id. Null for a franchise shop whose owner has not accepted the invite yet. */
+  ownerId: text('owner_id').unique(),
+  /** Set for shops sold by a franchise; null for direct (B2C) customers. */
+  franchiseId: text('franchise_id').references(() => franchises.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
   /** What the business is, in one or two sentences. */
@@ -25,13 +71,34 @@ export const businesses = sqliteTable('businesses', {
   bookingEnabled: integer('booking_enabled', { mode: 'boolean' }).notNull().default(true),
   timezone: text('timezone').notNull().default('America/Bogota'),
   slotMinutes: integer('slot_minutes').notNull().default(30),
-  /** Subscription plan; see plans.ts. Assigned by an admin, `prueba` until then. */
-  plan: text('plan', { enum: ['prueba', 'profesional', 'empresarial'] })
+  /** Billing state for direct customers; see access.ts. Franchise shops follow their franchise. */
+  status: text('status', { enum: ['trial', 'active', 'suspended'] })
     .notNull()
-    .default('prueba'),
+    .default('trial'),
+  /** End of the free trial (epoch ms). Null: no trial (franchise shop or created by an admin). */
+  trialEndsAt: integer('trial_ends_at'),
   createdAt: integer('created_at').notNull().default(now),
   updatedAt: integer('updated_at').notNull().default(now),
 })
+
+/** A link that gives a franchise shop to its owner. */
+export const invites = sqliteTable(
+  'invites',
+  {
+    id: text('id').primaryKey(),
+    businessId: text('business_id')
+      .notNull()
+      .references(() => businesses.id, { onDelete: 'cascade' }),
+    /** Lowercased; the accepting user must have it verified in Clerk. */
+    email: text('email').notNull(),
+    token: text('token').notNull().unique(),
+    createdBy: text('created_by').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    acceptedAt: integer('accepted_at'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (table) => [index('invites_business_idx').on(table.businessId)],
+)
 
 /** Weekly booking hours. Several rows per weekday allow a lunch break. */
 export const availability = sqliteTable(
@@ -151,6 +218,9 @@ export const waSessions = sqliteTable('wa_sessions', {
 
 export type Business = typeof businesses.$inferSelect
 export type Availability = typeof availability.$inferSelect
+export type Franchise = typeof franchises.$inferSelect
+export type FranchiseMember = typeof franchiseMembers.$inferSelect
+export type Invite = typeof invites.$inferSelect
 export type Contact = typeof contacts.$inferSelect
 export type Message = typeof messages.$inferSelect
 export type Appointment = typeof appointments.$inferSelect

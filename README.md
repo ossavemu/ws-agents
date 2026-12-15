@@ -63,6 +63,7 @@ short holding reply instead. Check the keys you set with
 | `pnpm lint` / `pnpm format`                   | oxlint and oxfmt                                                   |
 | `pnpm db:generate`                            | New migration after changing `packages/core/src/schema.ts`         |
 | `pnpm db:migrate`                             | Apply migrations to `DATABASE_URL`                                 |
+| `pnpm admin add <email>`                      | Make a Clerk account an admin (`/admin`); also `remove`, `list`    |
 | `pnpm --filter @ws-agents/daemon guard:train` | Retrain the decision model and print its scores                    |
 | `pnpm --filter @ws-agents/daemon keys:check`  | Check the API keys in `.env` work, without printing them           |
 

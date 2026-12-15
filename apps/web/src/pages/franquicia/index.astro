@@ -1,0 +1,114 @@
+---
+import { businesses } from '@ws-agents/core/schema'
+import { eq } from 'drizzle-orm'
+import Icon from '../../components/Icon.astro'
+import AppShell from '../../layouts/AppShell.astro'
+import { EMAIL, accessLabel, businessRows, createInvite, seatsUsed, waLabel } from '../../lib/console.ts'
+import { myFranchises, viewer } from '../../lib/roles.ts'
+import { createBusiness } from '../../lib/server.ts'
+import { field } from '../../lib/text.ts'
+
+const mine = await myFranchises(Astro)
+if (mine.length === 0) {
+  return Astro.redirect('/app')
+}
+const franchise = mine.find((item) => item.id === Astro.url.searchParams.get('f')) ?? mine[0]!
+const who = await viewer(Astro)
+
+let error = ''
+const values: Record<string, string> = {}
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  values.name = field(form, 'name', 120)
+  values.email = field(form, 'email', 200).toLowerCase()
+  if (franchise.status !== 'active') {
+    error = 'Tu franquicia está pausada. Habla con Clientfy para reactivarla.'
+  } else if ((await seatsUsed(franchise.id)) >= franchise.maxSessions) {
+    error = `Ya usas tus ${franchise.maxSessions} sesiones. Pide más a Clientfy para agregar otro negocio.`
+  } else if (!values.name) {
+    error = 'Escribe el nombre del negocio.'
+  } else if (!EMAIL.test(values.email)) {
+    error = 'Escribe el correo del dueño: con ese correo recibirá su acceso.'
+  } else {
+    const business = await createBusiness(null, { name: values.name, franchiseId: franchise.id, status: 'active' })
+    await createInvite(business.id, values.email, who.userId)
+    return Astro.redirect(`/franquicia/negocios/${business.id}?nuevo=1`)
+  }
+}
+
+const rows = await businessRows(eq(businesses.franchiseId, franchise.id))
+const used = rows.length
+const full = used >= franchise.maxSessions
+const online = rows.filter((row) => row.wa === 'open').length
+---
+<AppShell title={franchise.name} tab="" section="franquicia" subtitle="Tu franquicia en Clientfy.">
+  <div class="stack">
+    {mine.length > 1 && (
+      <nav class="chips" aria-label="Tus franquicias">
+        {mine.map((item) => (
+          <a class="chip" href={`/franquicia?f=${item.id}`} aria-current={item.id === franchise.id ? 'true' : undefined}>{item.name}</a>
+        ))}
+      </nav>
+    )}
+    {franchise.status !== 'active' && (
+      <p class="notice" data-tone="warn">Tu franquicia está pausada: tus negocios no están respondiendo. Habla con Clientfy.</p>
+    )}
+
+    <section class="plan-card" aria-labelledby="cupo" data-state={full ? 'low' : 'ok'}>
+      <div class="plan-head">
+        <h2 id="cupo" class="t-headline">Sesiones de WhatsApp</h2>
+        <span class="t-footnote muted">{online} conectadas</span>
+      </div>
+      <meter class="plan-meter" min="0" max={franchise.maxSessions} value={used} aria-label={`${used} de ${franchise.maxSessions} sesiones usadas`}></meter>
+      <p class="t-subhead"><strong>{used}</strong> de {franchise.maxSessions} en uso{full ? ' · no quedan libres' : ` · te quedan ${franchise.maxSessions - used}`}</p>
+    </section>
+
+    <section aria-labelledby="negocios" class="stack-sm">
+      <h2 id="negocios" class="list-section-header">Tus negocios</h2>
+      <div class="list">
+        {rows.length === 0 ? (
+          <div class="empty">
+            <Icon name="store" size={32} />
+            <p class="t-headline">Agrega tu primer negocio</p>
+            <p class="t-subhead muted">Le mandas una invitación al dueño y él conecta su WhatsApp.</p>
+          </div>
+        ) : (
+          rows.map((row) => {
+            const label = accessLabel(row.access)
+            return (
+              <a class="list-row" href={`/franquicia/negocios/${row.business.id}`}>
+                <span class="grow">
+                  <span class="t-body truncate" style="display:block">{row.business.name}</span>
+                  <span class="t-footnote muted">{row.business.ownerId ? waLabel(row.wa) : 'Esperando al dueño'}</span>
+                </span>
+                <span class="badge" data-tone={label.tone}>{label.text}</span>
+                <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+              </a>
+            )
+          })
+        )}
+      </div>
+    </section>
+
+    <details class="card" open={rows.length === 0 || Boolean(error)}>
+      <summary class="t-headline" style="cursor:pointer; min-height:44px; display:flex; align-items:center; gap: var(--space-2);"><Icon name="plus" size={20} />Nuevo negocio</summary>
+      {full ? (
+        <p class="t-subhead muted" style="margin-top: var(--space-3);">Ya usas todas tus sesiones. Pide más a Clientfy para agregar otro negocio.</p>
+      ) : (
+        <form method="post" class="stack" style="margin-top: var(--space-3);">
+          {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+          <div class="form-row">
+            <label for="name">Nombre del negocio</label>
+            <input class="field" id="name" name="name" required value={values.name} placeholder="Ej. Barbería Don Memo" />
+          </div>
+          <div class="form-row">
+            <label for="email">Correo del dueño</label>
+            <input class="field" id="email" name="email" type="email" required value={values.email} autocomplete="off" placeholder="dueño@correo.com" />
+            <p class="hint">Le darás un enlace para que entre con este correo. Tú también podrás configurarlo.</p>
+          </div>
+          <button class="btn btn--prominent btn--block" type="submit">Crear e invitar</button>
+        </form>
+      )}
+    </details>
+  </div>
+</AppShell>

@@ -4,8 +4,8 @@ import type { Day } from '@ws-agents/core/booking'
 import { isBookable } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { newId } from '@ws-agents/core/db'
-import type { Appointment, Business, Contact, WaStatus } from '@ws-agents/core/schema'
-import { appointments, businesses, contacts, messages, waSessions } from '@ws-agents/core/schema'
+import type { Appointment, Business, Contact, Franchise, WaStatus } from '@ws-agents/core/schema'
+import { appointments, businesses, contacts, franchises, messages, waSessions } from '@ws-agents/core/schema'
 import { and, asc, count, desc, eq, gte, sql } from 'drizzle-orm'
 import type { HistoryItem } from './agent/prompt.ts'
 import type { Activity } from './guard/features.ts'
@@ -160,7 +160,11 @@ export class Store {
     return row?.n ?? 0
   }
 
-  /** Replies the assistant sent for this business since `since`, for plan limits. */
+  async franchise(id: string): Promise<Franchise | undefined> {
+    return this.#db.query.franchises.findFirst({ where: eq(franchises.id, id) })
+  }
+
+  /** Replies the assistant sent for this business since `since`, for usage numbers. */
   async repliesSince(businessId: string, since: number): Promise<number> {
     const [row] = await this.#db
       .select({ n: count() })

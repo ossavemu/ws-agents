@@ -5,7 +5,7 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import type { Logger } from 'pino'
 import { LlmError } from '../agent/llm.ts'
-import { NotFoundError } from '../sessions/manager.ts'
+import { ForbiddenError, NotFoundError } from '../sessions/manager.ts'
 import type { SessionManager } from '../sessions/manager.ts'
 
 function sameSecret(given: string, expected: string): boolean {
@@ -40,6 +40,9 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
   app.onError((error, c) => {
     if (error instanceof NotFoundError) {
       return c.json({ error: error.message }, 404)
+    }
+    if (error instanceof ForbiddenError) {
+      return c.json({ error: error.message }, 403)
     }
     if (error instanceof LlmError) {
       logger.warn({ attempts: error.attempts }, 'no model answered')

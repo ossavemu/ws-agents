@@ -1,4 +1,5 @@
 import type { APIContext, AstroGlobal } from 'astro'
+import { trialEnd } from '@ws-agents/core/access'
 import { defaultWindows } from '@ws-agents/core/booking'
 import { createDb, newId } from '@ws-agents/core/db'
 import type { Db } from '@ws-agents/core/db'
@@ -42,12 +43,6 @@ export async function findBusiness(ownerId: string): Promise<Business | undefine
   return getDb().query.businesses.findFirst({ where: eq(businesses.ownerId, ownerId) })
 }
 
-/** The signed-in owner's business, or a redirect to onboarding when there is none yet. */
-export async function requireBusiness(ctx: Ctx): Promise<Business | Response> {
-  const business = await findBusiness(userId(ctx))
-  return business ?? ctx.redirect('/app/bienvenida')
-}
-
 export async function uniqueSlug(name: string): Promise<string> {
   const base = slugify(name) || 'negocio'
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -60,13 +55,25 @@ export async function uniqueSlug(name: string): Promise<string> {
   return `${base}-${newId().slice(0, 8)}`
 }
 
-export async function createBusiness(ownerId: string, fields: Partial<Business> & { name: string }): Promise<Business> {
+/** A new business. Direct sign-ups start a trial; pass `franchiseId` for a franchise shop. */
+export async function createBusiness(
+  ownerId: string | null,
+  fields: Partial<Business> & { name: string },
+): Promise<Business> {
   const id = newId()
   const now = Date.now()
   const slug = await uniqueSlug(fields.name)
   await getDb()
     .insert(businesses)
-    .values({ ...fields, id, ownerId, slug, createdAt: now, updatedAt: now })
+    .values({
+      trialEndsAt: fields.franchiseId ? null : trialEnd(now),
+      ...fields,
+      id,
+      ownerId,
+      slug,
+      createdAt: now,
+      updatedAt: now,
+    })
   await getDb()
     .insert(availability)
     .values(defaultWindows().map((window) => ({ ...window, id: newId(), businessId: id })))

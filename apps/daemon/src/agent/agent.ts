@@ -1,7 +1,7 @@
 import { describeInstant } from '@ws-agents/core/booking'
 import { formatPhone, phoneToJid } from '@ws-agents/core/phone'
-import type { Quota } from '@ws-agents/core/plans'
-import { periodStart, planFor, quotaOf } from '@ws-agents/core/plans'
+import type { Access } from '@ws-agents/core/access'
+import { accessOf } from '@ws-agents/core/access'
 import type { Business, Contact } from '@ws-agents/core/schema'
 import type { Logger } from 'pino'
 import { decide } from '../guard/guard.ts'
@@ -34,7 +34,7 @@ export type AgentStore = Pick<
   | 'nameContact'
   | 'activity'
   | 'cancellations'
-  | 'repliesSince'
+  | 'franchise'
   | 'flagContact'
 >
 
@@ -79,7 +79,7 @@ export class Agent {
   readonly #debouncer: ChatDebouncer
   readonly #chats = new Map<string, { jid: string }>()
   readonly #lastFallback = new Map<string, number>()
-  readonly #quotaWarned = new Set<string>()
+  readonly #accessWarned = new Set<string>()
   readonly #media: MediaReader | undefined
 
   constructor(input: {
@@ -183,10 +183,10 @@ export class Agent {
     if (isBlocked(contact, now)) {
       return
     }
-    const plan = planFor(business.plan)
-    const quota = quotaOf(plan, await this.#store.repliesSince(business.id, periodStart(plan, business, now)))
-    if (quota.exhausted) {
-      await this.#warnQuota(business, quota, now)
+    const franchise = business.franchiseId ? await this.#store.franchise(business.franchiseId) : null
+    const access = accessOf(business, franchise, now)
+    if (!access.canReply) {
+      await this.#warnAccess(business, access)
       return
     }
     const decision = decide(
@@ -269,17 +269,19 @@ export class Agent {
     })
   }
 
-  /** Tell the owner once per period that the plan ran out and customers are not being answered. */
-  async #warnQuota(business: Business, quota: Quota, now: number): Promise<void> {
-    const key = `${business.id}:${periodStart(quota.plan, business, now)}`
-    if (this.#quotaWarned.has(key)) {
+  /** Tell the owner once why the assistant went quiet: the trial ended or the account is off. */
+  async #warnAccess(business: Business, access: Access): Promise<void> {
+    const key = `${business.id}:${access.state}:${business.trialEndsAt ?? ''}`
+    if (this.#accessWarned.has(key)) {
       return
     }
-    this.#quotaWarned.add(key)
-    this.#logger.warn({ businessId: business.id, plan: quota.plan.id, used: quota.used }, 'plan replies used up')
+    this.#accessWarned.add(key)
+    this.#logger.warn({ businessId: business.id, state: access.state, source: access.source }, 'assistant is off')
     await this.#notifyOwner(
       business,
-      `⚠️ Tu asistente ya envió las ${quota.limit} respuestas de tu plan ${quota.plan.name}. Tus clientes no están recibiendo respuesta automática. Entra a Clientfy para ampliar tu plan.`,
+      access.state === 'expired'
+        ? `⏳ Terminó tu prueba gratis de Clientfy. ${business.assistantName} ya no está respondiendo a tus clientes. Escríbenos para activar tu plan y que siga atendiendo.`
+        : `⏸️ Tu cuenta de Clientfy está pausada, así que ${business.assistantName} no está respondiendo a tus clientes. ${access.source === 'franchise' ? 'Habla con quien te dio el servicio.' : 'Escríbenos para reactivarla.'}`,
     )
   }
 

@@ -1,0 +1,103 @@
+---
+import { appointments, businesses, contacts, messages } from '@ws-agents/core/schema'
+import { and, count, eq, gte } from 'drizzle-orm'
+import AppShell from '../../../layouts/AppShell.astro'
+import { EMAIL, INVITE_DAYS, accessLabel, businessRows, createInvite, inviteUrl, openInvite, waLabel } from '../../../lib/console.ts'
+import { viewer } from '../../../lib/roles.ts'
+import { getDb } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
+
+const who = await viewer(Astro)
+const id = Astro.params.id ?? ''
+const [row] = await businessRows(eq(businesses.id, id))
+// Only the franchise that owns the shop sees this page.
+if (!row?.business.franchiseId || !who.franchiseIds.includes(row.business.franchiseId)) {
+  return Astro.redirect('/franquicia')
+}
+const { business, access, wa } = row
+const db = getDb()
+
+let saved = Astro.url.searchParams.get('nuevo') ? 'Negocio creado. Mándale el enlace al dueño.' : ''
+let error = ''
+if (Astro.request.method === 'POST' && !business.ownerId) {
+  const form = await Astro.request.formData()
+  const email = field(form, 'email', 200).toLowerCase()
+  if (EMAIL.test(email)) {
+    await createInvite(business.id, email, who.userId)
+    saved = 'Nuevo enlace listo. El anterior ya no funciona.'
+  } else {
+    error = 'Ese correo no parece válido.'
+  }
+}
+
+const invite = business.ownerId ? undefined : await openInvite(business.id)
+const link = invite ? inviteUrl(invite.token, Astro.url.origin) : ''
+const message = `Hola, te comparto el acceso a ${business.name} en Clientfy, tu asistente de WhatsApp. Entra con este correo (${invite?.email ?? ''}) aquí: ${link}`
+const since = Date.now() - 30 * 86_400_000
+const [[clients], [replies], [upcoming]] = await Promise.all([
+  db.select({ n: count() }).from(contacts).where(eq(contacts.businessId, id)),
+  db.select({ n: count() }).from(messages).where(and(eq(messages.businessId, id), eq(messages.author, 'assistant'), gte(messages.createdAt, since))),
+  db.select({ n: count() }).from(appointments).where(and(eq(appointments.businessId, id), eq(appointments.status, 'booked'), gte(appointments.startsAt, Date.now()))),
+])
+const label = accessLabel(access)
+---
+<AppShell title={business.name} tab="" section="franquicia" back={{ href: '/franquicia', label: 'Tus negocios' }}>
+  <div class="stack">
+    {saved && <p class="notice" data-tone="ok" role="status">{saved}</p>}
+    {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+
+    {!business.ownerId && (
+      <section class="card stack-sm" aria-labelledby="invitacion">
+        <h2 id="invitacion" class="t-headline">Invitación para el dueño</h2>
+        {invite ? (
+          <>
+            <p class="t-subhead muted">Para <strong>{invite.email}</strong>. Vale {INVITE_DAYS} días y solo funciona con ese correo.</p>
+            <div class="copy-field">
+              <input class="field" id="invite-link" value={link} readonly aria-label="Enlace de invitación" />
+              <button class="btn btn--tinted" type="button" id="copy" data-link={link}>Copiar</button>
+            </div>
+            <div class="row" style="gap: var(--space-2);">
+              <a class="btn btn--tinted grow" href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener">Enviar por WhatsApp</a>
+              <a class="btn btn--tinted grow" href={`mailto:${invite.email}?subject=${encodeURIComponent(`Tu acceso a ${business.name} en Clientfy`)}&body=${encodeURIComponent(message)}`}>Enviar por correo</a>
+            </div>
+          </>
+        ) : (
+          <p class="t-subhead muted">La invitación venció. Crea una nueva.</p>
+        )}
+        <details>
+          <summary class="btn btn--plain" style="padding-left:0;">{invite ? 'Cambiar correo o crear enlace nuevo' : 'Crear enlace nuevo'}</summary>
+          <form method="post" class="copy-field" style="margin-top: var(--space-2);">
+            <input class="field" name="email" type="email" required value={invite?.email ?? ''} aria-label="Correo del dueño" />
+            <button class="btn btn--prominent" type="submit">Crear</button>
+          </form>
+        </details>
+      </section>
+    )}
+
+    <div class="stats">
+      <div class="stat"><strong>{clients?.n ?? 0}</strong><span class="t-footnote muted">Clientes</span></div>
+      <div class="stat"><strong>{replies?.n ?? 0}</strong><span class="t-footnote muted">Respuestas 30 días</span></div>
+      <div class="stat"><strong>{upcoming?.n ?? 0}</strong><span class="t-footnote muted">Citas próximas</span></div>
+    </div>
+
+    <div class="list">
+      <div class="list-row"><span class="grow">Estado</span><span class="badge" data-tone={label.tone}>{label.text}</span></div>
+      <div class="list-row"><span class="grow">WhatsApp</span><span class="muted">{waLabel(wa)}</span></div>
+      <div class="list-row"><span class="grow">Dueño</span><span class="muted">{business.ownerId ? 'Ya entró' : 'Aún no entra'}</span></div>
+    </div>
+
+    <form method="post" action="/app/administrar">
+      <input type="hidden" name="id" value={business.id} />
+      <button class="btn btn--prominent btn--block" type="submit">Administrar: asistente, agenda y chats</button>
+    </form>
+  </div>
+</AppShell>
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>('#copy')
+  button?.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(button.dataset.link ?? '').catch(() => undefined)
+    button.textContent = 'Copiado'
+    setTimeout(() => (button.textContent = 'Copiar'), 2000)
+  })
+</script>

@@ -7,7 +7,8 @@ import { and, eq, gte } from 'drizzle-orm'
 import Icon from '../../components/Icon.astro'
 import AppShell from '../../layouts/AppShell.astro'
 import { trySend } from '../../lib/daemon.ts'
-import { env, getDb, requireBusiness } from '../../lib/server.ts'
+import { requireBusiness } from '../../lib/roles.ts'
+import { env, getDb } from '../../lib/server.ts'
 import { field } from '../../lib/text.ts'
 
 let business = await requireBusiness(Astro)

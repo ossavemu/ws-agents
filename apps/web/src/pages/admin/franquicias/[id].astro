@@ -1,0 +1,154 @@
+---
+import { businesses, franchiseMembers, franchises } from '@ws-agents/core/schema'
+import { and, eq } from 'drizzle-orm'
+import Icon from '../../../components/Icon.astro'
+import AppShell from '../../../layouts/AppShell.astro'
+import { EMAIL, accessLabel, businessRows, waLabel } from '../../../lib/console.ts'
+import { requireAdmin } from '../../../lib/roles.ts'
+import { getDb } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
+
+const admin = await requireAdmin(Astro)
+if (admin instanceof Response) {
+  return admin
+}
+const db = getDb()
+const id = Astro.params.id ?? ''
+const byId = eq(franchises.id, id)
+
+let saved = Astro.url.searchParams.get('creada') ? 'Franquicia creada. Avísale al franquiciatario que entre con su correo.' : ''
+let error = ''
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  const action = field(form, '_action', 20)
+  const now = Date.now()
+  if (action === 'save') {
+    const seats = Number(field(form, 'maxSessions', 6))
+    const name = field(form, 'name', 200)
+    if (!name || !Number.isInteger(seats) || seats < 1 || seats > 1000) {
+      error = 'Revisa el nombre y que las sesiones sean entre 1 y 1000.'
+    } else {
+      await db
+        .update(franchises)
+        .set({
+          name,
+          legalName: field(form, 'legalName', 200),
+          taxId: field(form, 'taxId', 40),
+          contactEmail: field(form, 'contactEmail', 200).toLowerCase(),
+          maxSessions: seats,
+          notes: field(form, 'notes', 4000),
+          updatedAt: now,
+        })
+        .where(byId)
+      saved = 'Cambios guardados.'
+    }
+  } else if (action === 'suspend' || action === 'resume') {
+    await db
+      .update(franchises)
+      .set({ status: action === 'suspend' ? 'suspended' : 'active', updatedAt: now })
+      .where(byId)
+    saved = action === 'suspend' ? 'Franquicia pausada: sus negocios dejaron de responder.' : 'Franquicia reactivada.'
+  } else if (action === 'addMember') {
+    const email = field(form, 'email', 200).toLowerCase()
+    if (EMAIL.test(email)) {
+      await db.insert(franchiseMembers).values({ franchiseId: id, email }).onConflictDoNothing()
+      saved = `${email} ya puede entrar al panel de la franquicia.`
+    } else {
+      error = 'Ese correo no parece válido.'
+    }
+  } else if (action === 'removeMember') {
+    await db
+      .delete(franchiseMembers)
+      .where(and(eq(franchiseMembers.franchiseId, id), eq(franchiseMembers.email, field(form, 'email', 200))))
+    saved = 'Acceso quitado.'
+  }
+}
+
+const franchise = await db.query.franchises.findFirst({ where: byId })
+if (!franchise) {
+  return Astro.redirect('/admin/franquicias')
+}
+const [members, rows] = await Promise.all([
+  db.select().from(franchiseMembers).where(eq(franchiseMembers.franchiseId, id)),
+  businessRows(eq(businesses.franchiseId, id)),
+])
+const used = rows.length
+---
+<AppShell title={franchise.name} tab="franquicias" section="admin" back={{ href: '/admin/franquicias', label: 'Franquicias' }}
+  subtitle={`${used} de ${franchise.maxSessions} sesiones en uso`}>
+  <div class="stack">
+    {saved && <p class="notice" data-tone="ok" role="status">{saved}</p>}
+    {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+    {used > franchise.maxSessions && (
+      <p class="notice" data-tone="warn">Tiene más negocios que sesiones contratadas. No podrá crear más hasta que subas el límite.</p>
+    )}
+
+    <section aria-labelledby="negocios" class="stack-sm">
+      <h2 id="negocios" class="list-section-header">Negocios</h2>
+      <div class="list">
+        {rows.length === 0 ? (
+          <div class="list-row"><span class="muted">Todavía no ha creado negocios.</span></div>
+        ) : (
+          rows.map((row) => {
+            const label = accessLabel(row.access)
+            return (
+              <a class="list-row" href={`/admin/negocios/${row.business.id}`}>
+                <span class="grow">
+                  <span class="t-body truncate" style="display:block">{row.business.name}</span>
+                  <span class="t-footnote muted">{waLabel(row.wa)}{row.business.ownerId ? '' : ' · Invitación pendiente'}</span>
+                </span>
+                <span class="badge" data-tone={label.tone}>{label.text}</span>
+                <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+              </a>
+            )
+          })
+        )}
+      </div>
+    </section>
+
+    <section aria-labelledby="acceso" class="stack-sm">
+      <h2 id="acceso" class="list-section-header">Quién entra al panel</h2>
+      <div class="list">
+        {members.map((member) => (
+          <form method="post" class="list-row">
+            <span class="grow">
+              <span class="t-body truncate" style="display:block">{member.email}</span>
+              <span class="t-footnote muted">{member.userId ? 'Ya entró' : 'Aún no ha entrado'}</span>
+            </span>
+            <input type="hidden" name="email" value={member.email} />
+            <button class="btn btn--plain" type="submit" name="_action" value="removeMember" aria-label={`Quitar acceso a ${member.email}`}>Quitar</button>
+          </form>
+        ))}
+        <form method="post" class="list-row">
+          <input class="field grow" name="email" type="email" required placeholder="Otro correo" aria-label="Correo con acceso" />
+          <button class="btn btn--tinted" type="submit" name="_action" value="addMember">Agregar</button>
+        </form>
+      </div>
+    </section>
+
+    <form method="post" class="stack">
+      <h2 class="list-section-header">Datos</h2>
+      <div class="list">
+        <div class="form-row"><label for="name">Nombre comercial</label><input class="field" id="name" name="name" required value={franchise.name} /></div>
+        <div class="form-row"><label for="legalName">Persona o empresa</label><input class="field" id="legalName" name="legalName" value={franchise.legalName} /></div>
+        <div class="form-row"><label for="taxId">RFC o NIT</label><input class="field" id="taxId" name="taxId" value={franchise.taxId} /></div>
+        <div class="form-row"><label for="contactEmail">Correo de contacto</label><input class="field" id="contactEmail" name="contactEmail" type="email" value={franchise.contactEmail} /></div>
+        <div class="form-row">
+          <label for="maxSessions">Sesiones de WhatsApp</label>
+          <input class="field" id="maxSessions" name="maxSessions" type="number" inputmode="numeric" min="1" max="1000" required value={franchise.maxSessions} />
+        </div>
+        <div class="form-row"><label for="notes">Notas</label><textarea class="field" id="notes" name="notes" placeholder="Acuerdo, precio por sesión, contacto…">{franchise.notes}</textarea></div>
+      </div>
+      <button class="btn btn--tinted btn--block" type="submit" name="_action" value="save">Guardar</button>
+    </form>
+
+    <form method="post" class="form-actions">
+      {franchise.status === 'suspended' ? (
+        <button class="btn btn--prominent btn--block" type="submit" name="_action" value="resume">Reactivar franquicia</button>
+      ) : (
+        <button class="btn btn--destructive btn--block" type="submit" name="_action" value="suspend">Pausar franquicia</button>
+      )}
+      <p class="hint">Pausarla detiene a todos sus negocios. No borra nada.</p>
+    </form>
+  </div>
+</AppShell>

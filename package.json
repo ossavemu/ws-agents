@@ -14,7 +14,8 @@
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "admin": "pnpm --filter @ws-agents/core admin"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

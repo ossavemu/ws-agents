@@ -19,6 +19,8 @@
   --brand-ink: #1a0b2e;
   --live: #248a3d;
   --warn-text: #9a4a00;
+  --danger-text: #c4251c;
+  --ok-text: #1e7a34;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
@@ -28,6 +30,8 @@
     --accent-soft: rgba(164, 92, 255, 0.22);
     --live: #30d158;
     --warn-text: #ffb340;
+    --danger-text: #ff6961;
+    --ok-text: #30d158;
   }
 }
 
@@ -310,6 +314,48 @@ select.field {
 .badge[data-tone='warn'] {
   background: rgba(255, 149, 0, 0.16);
   color: var(--warn-text);
+}
+.badge[data-tone='ok'] {
+  background: rgba(52, 199, 89, 0.16);
+  color: var(--ok-text);
+}
+.badge[data-tone='off'] {
+  background: rgba(255, 59, 48, 0.12);
+  color: var(--danger-text);
+}
+/* Horizontal filter chips that scroll on narrow screens instead of wrapping. */
+.chips {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  margin: 0 calc(-1 * clamp(16px, 4vw, 20px));
+  padding: 0 clamp(16px, 4vw, 20px);
+  scrollbar-width: none;
+}
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--fill-2);
+  color: var(--label);
+  font-size: var(--text-subhead);
+  text-decoration: none;
+}
+.chip[aria-current='true'] {
+  background: var(--accent-fill);
+  color: #fff;
+}
+.copy-field {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.copy-field input {
+  flex: 1;
+  min-width: 0;
 }
 .notice[data-tone='ok'] {
   background: rgba(52, 199, 89, 0.14);

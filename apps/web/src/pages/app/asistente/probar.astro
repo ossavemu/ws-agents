@@ -1,7 +1,7 @@
 ---
 import Icon from '../../../components/Icon.astro'
 import AppShell from '../../../layouts/AppShell.astro'
-import { requireBusiness } from '../../../lib/server.ts'
+import { requireBusiness } from '../../../lib/roles.ts'
 
 const business = await requireBusiness(Astro)
 if (business instanceof Response) {

@@ -1,0 +1,114 @@
+---
+import { newId } from '@ws-agents/core/db'
+import { businesses, franchiseMembers, franchises } from '@ws-agents/core/schema'
+import { count, desc, eq } from 'drizzle-orm'
+import Icon from '../../../components/Icon.astro'
+import AppShell from '../../../layouts/AppShell.astro'
+import { EMAIL } from '../../../lib/console.ts'
+import { requireAdmin } from '../../../lib/roles.ts'
+import { getDb } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
+
+const admin = await requireAdmin(Astro)
+if (admin instanceof Response) {
+  return admin
+}
+const db = getDb()
+
+let error = ''
+const values: Record<string, string> = {}
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  for (const name of ['name', 'legalName', 'taxId', 'email', 'maxSessions']) {
+    values[name] = field(form, name, 200)
+  }
+  const email = (values.email ?? '').toLowerCase()
+  const seats = Number(values.maxSessions)
+  if (!values.name) {
+    error = 'Escribe el nombre de la franquicia.'
+  } else if (!EMAIL.test(email)) {
+    error = 'Escribe el correo del franquiciatario. Con ese correo entrará a su panel.'
+  } else if (!Number.isInteger(seats) || seats < 1 || seats > 1000) {
+    error = 'El número de sesiones debe ser entre 1 y 1000.'
+  } else {
+    const id = newId()
+    await db.insert(franchises).values({
+      id,
+      name: values.name,
+      legalName: values.legalName ?? '',
+      taxId: values.taxId ?? '',
+      contactEmail: email,
+      maxSessions: seats,
+    })
+    await db.insert(franchiseMembers).values({ franchiseId: id, email })
+    return Astro.redirect(`/admin/franquicias/${id}?creada=1`)
+  }
+}
+
+const rows = await db
+  .select({ franchise: franchises, used: count(businesses.id) })
+  .from(franchises)
+  .leftJoin(businesses, eq(businesses.franchiseId, franchises.id))
+  .groupBy(franchises.id)
+  .orderBy(desc(franchises.createdAt))
+---
+<AppShell title="Franquicias" tab="franquicias" section="admin" subtitle="Clientes B2B con varias sesiones de WhatsApp.">
+  <div class="stack">
+    <div class="list">
+      {rows.length === 0 ? (
+        <div class="empty">
+          <Icon name="users" size={32} />
+          <p class="t-headline">Todavía no hay franquicias</p>
+          <p class="t-subhead muted">Crea la primera abajo.</p>
+        </div>
+      ) : (
+        rows.map(({ franchise, used }) => (
+          <a class="list-row" href={`/admin/franquicias/${franchise.id}`}>
+            <span class="grow">
+              <span class="t-body truncate" style="display:block">{franchise.name}</span>
+              <span class="t-footnote muted">{used} de {franchise.maxSessions} sesiones</span>
+            </span>
+            {franchise.status === 'suspended' ? (
+              <span class="badge" data-tone="off">Pausada</span>
+            ) : used > franchise.maxSessions ? (
+              <span class="badge" data-tone="warn">Excedida</span>
+            ) : (
+              <span class="badge" data-tone="ok">Activa</span>
+            )}
+            <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+          </a>
+        ))
+      )}
+    </div>
+
+    <details class="card" open={rows.length === 0 || Boolean(error)}>
+      <summary class="t-headline" style="cursor:pointer; min-height:44px; display:flex; align-items:center; gap: var(--space-2);"><Icon name="plus" size={20} />Nueva franquicia</summary>
+      <form method="post" class="stack" style="margin-top: var(--space-3);">
+        {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+        <div class="form-row">
+          <label for="name">Nombre comercial</label>
+          <input class="field" id="name" name="name" required value={values.name} placeholder="Ej. Red de Barberías Norte" />
+        </div>
+        <div class="form-row">
+          <label for="legalName">Persona o empresa</label>
+          <input class="field" id="legalName" name="legalName" value={values.legalName} placeholder="Razón social o nombre completo" />
+        </div>
+        <div class="form-row">
+          <label for="taxId">RFC o NIT (opcional)</label>
+          <input class="field" id="taxId" name="taxId" value={values.taxId} autocapitalize="characters" />
+        </div>
+        <div class="form-row">
+          <label for="email">Correo del franquiciatario</label>
+          <input class="field" id="email" name="email" type="email" required value={values.email} autocomplete="off" placeholder="nombre@empresa.com" />
+          <p class="hint">Entra con este correo y verá su panel de franquicia.</p>
+        </div>
+        <div class="form-row">
+          <label for="maxSessions">Sesiones de WhatsApp</label>
+          <input class="field" id="maxSessions" name="maxSessions" type="number" inputmode="numeric" min="1" max="1000" required value={values.maxSessions || '5'} />
+          <p class="hint">Cada negocio de la franquicia usa una.</p>
+        </div>
+        <button class="btn btn--prominent btn--block" type="submit">Crear franquicia</button>
+      </form>
+    </details>
+  </div>
+</AppShell>

@@ -1,6 +1,6 @@
 import { clerkMiddleware } from '@clerk/astro/server'
 
-const PROTECTED = [/^\/app(\/|$)/, /^\/api\/(whatsapp|assistant)(\/|$)/]
+const PROTECTED = [/^\/(app|admin|franquicia|invitacion)(\/|$)/, /^\/api\/(whatsapp|assistant)(\/|$)/]
 
 export const onRequest = clerkMiddleware((auth, context, next) => {
   const { pathname } = context.url

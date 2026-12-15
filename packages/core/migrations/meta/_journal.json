@@ -15,6 +15,27 @@
       "when": 1797346034076,
       "tag": "0001_common_ricochet",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797348411149,
+      "tag": "0002_living_squadron_supreme",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797348421261,
+      "tag": "0003_happy_anita_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797349098000,
+      "tag": "0004_backfill_trial_end",
+      "breakpoints": true
     }
   ]
 }

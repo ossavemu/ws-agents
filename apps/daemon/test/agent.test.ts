@@ -5,7 +5,7 @@ import { defaultWindows, zonedToUtc } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { createDb, migrateDb } from '@ws-agents/core/db'
 import type { Business } from '@ws-agents/core/schema'
-import { appointments, availability, businesses, contacts, messages } from '@ws-agents/core/schema'
+import { appointments, availability, businesses, contacts, franchises, messages } from '@ws-agents/core/schema'
 import { eq, sql } from 'drizzle-orm'
 import pino from 'pino'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,10 +39,13 @@ beforeAll(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 async function setup(patch: Partial<Business> = {}, media?: MediaReader) {
-  for (const table of [messages, appointments, contacts, availability, businesses]) {
+  for (const table of [messages, appointments, contacts, availability, businesses, franchises]) {
     await db.delete(table)
   }
   const business = fakeBusiness(patch)
+  if (business.franchiseId) {
+    await db.insert(franchises).values({ id: business.franchiseId, name: 'Red Norte', maxSessions: 3 })
+  }
   await db.insert(businesses).values(business)
   await db
     .insert(availability)
@@ -294,32 +297,32 @@ describe('Agent', () => {
     expect(t.toCustomer()[0]).toContain('Panadería La Espiga')
   })
 
-  it('stops answering when the plan runs out and tells the owner once', async () => {
-    const t = await setup({ plan: 'prueba', createdAt: NOW - 86_400_000 })
-    const business = (await db.query.businesses.findFirst())!
-    const other = await store.upsertContact(business.id, '570000000009@s.whatsapp.net', '570000000009', 'Otro')
-    for (let i = 0; i < 100; i++) {
-      await store.addMessage({
-        businessId: business.id,
-        contactId: other.id,
-        direction: 'out',
-        author: 'assistant',
-        body: 'respuesta',
-        waId: null,
-      })
-    }
+  it('stops answering when the trial ends and tells the owner once', async () => {
+    const t = await setup({ status: 'trial', trialEndsAt: NOW - 1000 })
     await t.say('hola, ¿tienen pan?')
     await t.say('¿hola?')
     expect(t.toCustomer()).toEqual([])
     expect(t.chat).not.toHaveBeenCalled()
     expect(t.toOwner()).toHaveLength(1)
-    expect(t.toOwner()[0]).toContain('100 respuestas')
+    expect(t.toOwner()[0]).toContain('Terminó tu prueba')
+    // The customer's messages are still kept for the owner.
+    expect(await t.authors()).toEqual(['customer', 'customer'])
   })
 
-  it('keeps answering on a paid plan past the trial allowance', async () => {
-    const t = await setup({ plan: 'profesional' })
+  it('answers during the trial', async () => {
+    const t = await setup({ status: 'trial', trialEndsAt: NOW + 86_400_000 })
     await t.say('hola, ¿tienen pan?')
     expect(t.toCustomer()).toHaveLength(1)
+  })
+
+  it('follows the franchise: on while it is active, off when it is suspended', async () => {
+    const t = await setup({ franchiseId: 'fr-1', status: 'trial', trialEndsAt: null })
+    await t.say('hola, ¿tienen pan?')
+    expect(t.toCustomer()).toHaveLength(1)
+    await db.update(franchises).set({ status: 'suspended' }).where(eq(franchises.id, 'fr-1'))
+    await t.say('¿y torta?')
+    expect(t.toCustomer()).toHaveLength(1)
+    expect(t.toOwner().at(-1)).toContain('pausada')
   })
 
   it('never shows tags to the customer', async () => {

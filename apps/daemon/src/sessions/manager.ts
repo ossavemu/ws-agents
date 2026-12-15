@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import type { SessionState, SimulateRequest, SimulateResponse } from '@ws-agents/core/daemon-api'
 import type { Logger } from 'pino'
+import { accessOf } from '@ws-agents/core/access'
 import type { Business } from '@ws-agents/core/schema'
 import { Agent } from '../agent/agent.ts'
 import type { AgentOptions } from '../agent/agent.ts'
@@ -57,6 +58,10 @@ export class SessionManager {
     const business = await this.#store.business(businessId)
     if (!business) {
       throw new NotFoundError(`business ${businessId} not found`)
+    }
+    const franchise = business.franchiseId ? await this.#store.franchise(business.franchiseId) : null
+    if (accessOf(business, franchise, Date.now()).state === 'suspended') {
+      throw new ForbiddenError('account_suspended')
     }
     const session = this.#get(businessId)
     await session.start()
@@ -205,6 +210,13 @@ export class SessionManager {
     for (const listener of this.#listeners.get(state.businessId) ?? []) {
       listener(state)
     }
+  }
+}
+
+export class ForbiddenError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ForbiddenError'
   }
 }
 

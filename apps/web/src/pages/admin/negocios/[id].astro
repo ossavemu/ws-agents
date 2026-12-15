@@ -1,0 +1,106 @@
+---
+import { TRIAL_DAYS } from '@ws-agents/core/access'
+import { businesses, contacts, messages } from '@ws-agents/core/schema'
+import { and, count, eq, gte } from 'drizzle-orm'
+import AppShell from '../../../layouts/AppShell.astro'
+import { accessLabel, businessRows, waLabel } from '../../../lib/console.ts'
+import { requireAdmin } from '../../../lib/roles.ts'
+import { getDb } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
+
+const admin = await requireAdmin(Astro)
+if (admin instanceof Response) {
+  return admin
+}
+const db = getDb()
+const id = Astro.params.id ?? ''
+const DAY = 86_400_000
+
+let saved = ''
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  const action = field(form, '_action', 20)
+  const now = Date.now()
+  const current = await db.query.businesses.findFirst({ where: eq(businesses.id, id) })
+  if (current) {
+    if (action === 'activate') {
+      await db.update(businesses).set({ status: 'active', updatedAt: now }).where(eq(businesses.id, id))
+      saved = 'Negocio activado. El asistente responde sin límite.'
+    } else if (action === 'suspend') {
+      await db.update(businesses).set({ status: 'suspended', updatedAt: now }).where(eq(businesses.id, id))
+      saved = 'Negocio pausado. El asistente dejó de responder.'
+    } else if (action === 'resume') {
+      // A franchise shop follows its franchise again. A direct one goes back to its trial
+      // (expired if it ran out): reactivating never grants a paid plan by accident.
+      const status = current.franchiseId ? 'active' : 'trial'
+      await db.update(businesses).set({ status, updatedAt: now }).where(eq(businesses.id, id))
+      saved = current.franchiseId ? 'Negocio reactivado.' : 'Negocio reactivado. Si ya pagó, toca «Activar plan».'
+    } else if (action === 'extend') {
+      const from = Math.max(now, current.trialEndsAt ?? 0)
+      await db
+        .update(businesses)
+        .set({ status: 'trial', trialEndsAt: from + TRIAL_DAYS * DAY, updatedAt: now })
+        .where(eq(businesses.id, id))
+      saved = `Prueba extendida ${TRIAL_DAYS} días.`
+    }
+  }
+}
+
+const [row] = await businessRows(eq(businesses.id, id))
+if (!row) {
+  return Astro.redirect('/admin')
+}
+const { business, franchise, access, wa } = row
+const since = Date.now() - 30 * DAY
+const [[clients], [replies]] = await Promise.all([
+  db.select({ n: count() }).from(contacts).where(eq(contacts.businessId, id)),
+  db
+    .select({ n: count() })
+    .from(messages)
+    .where(and(eq(messages.businessId, id), eq(messages.author, 'assistant'), gte(messages.createdAt, since))),
+])
+const label = accessLabel(access)
+const date = (value: number) =>
+  new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }).format(value)
+---
+<AppShell title={business.name} tab="negocios" section="admin" back={{ href: '/admin', label: 'Negocios' }}
+  subtitle={franchise ? `De la franquicia ${franchise.name}` : 'Cliente directo'}>
+  <div class="stack">
+    {saved && <p class="notice" data-tone="ok" role="status">{saved}</p>}
+
+    <div class="list">
+      <div class="list-row"><span class="grow">Estado</span><span class="badge" data-tone={label.tone}>{label.text}</span></div>
+      <div class="list-row"><span class="grow">WhatsApp</span><span class="muted">{waLabel(wa)}</span></div>
+      <div class="list-row"><span class="grow">Dueño</span><span class="muted">{business.ownerId ? 'Con cuenta' : 'Invitación pendiente'}</span></div>
+      <div class="list-row"><span class="grow">Clientes</span><span class="muted">{clients?.n ?? 0}</span></div>
+      <div class="list-row"><span class="grow">Respuestas en 30 días</span><span class="muted">{replies?.n ?? 0}</span></div>
+      <div class="list-row"><span class="grow">Creado</span><span class="muted">{date(business.createdAt)}</span></div>
+      {access.source === 'direct' && business.trialEndsAt && (
+        <div class="list-row"><span class="grow">Fin de la prueba</span><span class="muted">{date(business.trialEndsAt)}</span></div>
+      )}
+      {franchise && (
+        <a class="list-row" href={`/admin/franquicias/${franchise.id}`}><span class="grow">Franquicia</span><span class="muted">{franchise.name}</span></a>
+      )}
+    </div>
+
+    <form method="post" action="/app/administrar">
+      <input type="hidden" name="id" value={business.id} />
+      <button class="btn btn--tinted btn--block" type="submit">Administrar este negocio</button>
+    </form>
+
+    <form method="post" class="form-actions">
+      {access.source === 'direct' && business.status !== 'active' && business.status !== 'suspended' && (
+        <button class="btn btn--prominent btn--block" type="submit" name="_action" value="activate">Activar plan (ya pagó)</button>
+      )}
+      {access.source === 'direct' && business.status !== 'suspended' && business.status !== 'active' && (
+        <button class="btn btn--tinted btn--block" type="submit" name="_action" value="extend">Extender prueba {TRIAL_DAYS} días</button>
+      )}
+      {business.status === 'suspended' ? (
+        <button class="btn btn--tinted btn--block" type="submit" name="_action" value="resume">Reactivar</button>
+      ) : (
+        <button class="btn btn--destructive btn--block" type="submit" name="_action" value="suspend">Pausar negocio</button>
+      )}
+      <p class="hint">Pausar detiene al asistente de inmediato y no deja conectar WhatsApp. No borra nada.</p>
+    </form>
+  </div>
+</AppShell>

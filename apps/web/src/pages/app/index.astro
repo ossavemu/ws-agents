@@ -1,13 +1,14 @@
 ---
 import { describeInstant } from '@ws-agents/core/booking'
-import { periodStart, planFor, quotaOf } from '@ws-agents/core/plans'
+import { PRICE_MXN, TRIAL_DAYS, accessOf } from '@ws-agents/core/access'
 import type { WaStatus } from '@ws-agents/core/schema'
-import { appointments, contacts, messages, waSessions } from '@ws-agents/core/schema'
+import { appointments, contacts, franchises, messages, waSessions } from '@ws-agents/core/schema'
 import { and, count, desc, eq, gte } from 'drizzle-orm'
 import Icon from '../../components/Icon.astro'
 import AppShell from '../../layouts/AppShell.astro'
 import { sessionState } from '../../lib/daemon.ts'
-import { getDb, requireBusiness } from '../../lib/server.ts'
+import { requireBusiness } from '../../lib/roles.ts'
+import { getDb } from '../../lib/server.ts'
 import { initials, timeAgo } from '../../lib/text.ts'
 
 const business = await requireBusiness(Astro)
@@ -33,8 +34,7 @@ try {
 
 const now = Date.now()
 const startOfDay = now - 24 * 60 * 60_000
-const plan = planFor(business.plan)
-const [[clientCount], [todayMessages], upcoming, recent, [replies]] = await Promise.all([
+const [[clientCount], [todayMessages], upcoming, recent, franchise] = await Promise.all([
   db.select({ n: count() }).from(contacts).where(eq(contacts.businessId, business.id)),
   db
     .select({ n: count() })
@@ -52,20 +52,10 @@ const [[clientCount], [todayMessages], upcoming, recent, [replies]] = await Prom
     .where(eq(contacts.businessId, business.id))
     .orderBy(desc(contacts.lastMessageAt))
     .limit(5),
-  db
-    .select({ n: count() })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.businessId, business.id),
-        eq(messages.author, 'assistant'),
-        gte(messages.createdAt, periodStart(plan, business, now)),
-      ),
-    ),
+  business.franchiseId ? db.query.franchises.findFirst({ where: eq(franchises.id, business.franchiseId) }) : undefined,
 ])
-const quota = quotaOf(plan, replies?.n ?? 0)
-const usedShare = quota.limit ? Math.min(1, quota.used / quota.limit) : 0
-const numbers = new Intl.NumberFormat('es-CO')
+const access = accessOf(business, franchise, now)
+
 
 const live = status === 'open' && business.botEnabled
 const headline = !daemonOnline
@@ -112,26 +102,26 @@ const detail = !daemonOnline
       <div class="stat"><strong>{upcoming.length}</strong><span class="t-footnote muted">Próximas citas</span></div>
     </div>
 
-    <section class="plan-card" aria-labelledby="plan" data-state={quota.exhausted ? 'out' : usedShare >= 0.8 ? 'low' : 'ok'}>
-      <div class="plan-head">
-        <h2 id="plan" class="t-headline">Plan {plan.name}</h2>
-        <span class="t-footnote muted">{plan.period === 'month' ? 'Este mes' : 'No se renueva'}</span>
-      </div>
-      {quota.limit === null ? (
-        <p class="t-subhead muted">{numbers.format(quota.used)} respuestas enviadas. Sin límite.</p>
-      ) : (
-        <>
-          <meter class="plan-meter" min="0" max={quota.limit} value={quota.used} low={quota.limit * 0.8} high={quota.limit * 0.95} optimum={0}
-            aria-label={`${quota.used} de ${quota.limit} respuestas usadas`}></meter>
-          <p class="t-subhead">
-            <strong>{numbers.format(quota.used)}</strong> de {numbers.format(quota.limit)} respuestas
-            {quota.exhausted
-              ? '. Se acabaron: tus clientes no reciben respuesta automática.'
-              : ` · te quedan ${numbers.format(quota.left ?? 0)}`}
-          </p>
-        </>
-      )}
-    </section>
+    {access.source === 'direct' && (
+      <section class="plan-card" aria-labelledby="plan" data-state={access.state === 'trial' ? (access.trialDaysLeft! <= 2 ? 'low' : 'ok') : access.state === 'active' ? 'ok' : 'out'}>
+        <div class="plan-head">
+          <h2 id="plan" class="t-headline">{access.state === 'active' ? 'Plan Clientfy' : access.state === 'suspended' ? 'Cuenta pausada' : 'Prueba gratis'}</h2>
+          <span class="t-footnote muted">{access.state === 'active' ? 'Sin límite de mensajes' : `$${PRICE_MXN} MXN al mes`}</span>
+        </div>
+        {access.state === 'trial' && (
+          <>
+            <meter class="plan-meter" min="0" max={TRIAL_DAYS} value={TRIAL_DAYS - access.trialDaysLeft!} optimum={0} aria-label={`Quedan ${access.trialDaysLeft} de ${TRIAL_DAYS} días`}></meter>
+            <p class="t-subhead">Te {access.trialDaysLeft === 1 ? 'queda' : 'quedan'} <strong>{access.trialDaysLeft} {access.trialDaysLeft === 1 ? 'día' : 'días'}</strong> de prueba.</p>
+          </>
+        )}
+        {access.state === 'active' && <p class="t-subhead muted">{business.assistantName} responde todos los mensajes de tu número.</p>}
+        {access.state === 'expired' && <p class="t-subhead">Terminó tu prueba: {business.assistantName} ya no responde. Escríbenos para activar tu plan.</p>}
+        {access.state === 'suspended' && <p class="t-subhead">{business.assistantName} no está respondiendo. Escríbenos para reactivarla.</p>}
+      </section>
+    )}
+    {access.source === 'franchise' && access.state === 'suspended' && (
+      <p class="notice" data-tone="warn">Tu servicio está pausado. Habla con quien te dio Clientfy.</p>
+    )}
 
     <section aria-labelledby="citas">
       <h2 id="citas" class="list-section-header">Próximas citas</h2>

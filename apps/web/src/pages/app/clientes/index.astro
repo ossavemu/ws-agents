@@ -5,7 +5,8 @@ import { contacts } from '@ws-agents/core/schema'
 import { and, desc, eq, like, or } from 'drizzle-orm'
 import Icon from '../../../components/Icon.astro'
 import AppShell from '../../../layouts/AppShell.astro'
-import { getDb, requireBusiness } from '../../../lib/server.ts'
+import { requireBusiness } from '../../../lib/roles.ts'
+import { getDb } from '../../../lib/server.ts'
 import { field, initials, timeAgo } from '../../../lib/text.ts'
 
 const business = await requireBusiness(Astro)

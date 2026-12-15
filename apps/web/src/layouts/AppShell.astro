@@ -2,39 +2,71 @@
 import { UserButton } from '@clerk/astro/components'
 import Icon from '../components/Icon.astro'
 import type { IconName } from '../components/Icon.astro'
+import { managedBusiness, viewer } from '../lib/roles.ts'
+import { findBusiness } from '../lib/server.ts'
 import Base from './Base.astro'
 
-type Tab = 'inicio' | 'clientes' | 'agenda' | 'asistente'
+type Section = 'app' | 'admin' | 'franquicia'
 
 interface Props {
   title: string
-  tab: Tab
+  /** Highlighted tab: inicio, clientes, agenda, asistente; negocios, franquicias. */
+  tab: string
+  section?: Section
   /** Shows a back button in place of the large title on narrow layouts. */
   back?: { href: string; label: string }
   subtitle?: string
 }
 
-const { title, tab, back, subtitle } = Astro.props
-const tabs: { id: Tab; href: string; label: string; icon: IconName }[] = [
-  { id: 'inicio', href: '/app', label: 'Inicio', icon: 'home' },
-  { id: 'clientes', href: '/app/clientes', label: 'Clientes', icon: 'users' },
-  { id: 'agenda', href: '/app/agenda', label: 'Agenda', icon: 'calendar' },
-  { id: 'asistente', href: '/app/asistente', label: 'Asistente', icon: 'bot' },
-]
+const { title, tab, back, subtitle, section = 'app' } = Astro.props
+type Tab = { id: string; href: string; label: string; icon: IconName }
+const TABS: Record<Section, Tab[]> = {
+  app: [
+    { id: 'inicio', href: '/app', label: 'Inicio', icon: 'home' },
+    { id: 'clientes', href: '/app/clientes', label: 'Clientes', icon: 'users' },
+    { id: 'agenda', href: '/app/agenda', label: 'Agenda', icon: 'calendar' },
+    { id: 'asistente', href: '/app/asistente', label: 'Asistente', icon: 'bot' },
+  ],
+  admin: [
+    { id: 'negocios', href: '/admin', label: 'Negocios', icon: 'store' },
+    { id: 'franquicias', href: '/admin/franquicias', label: 'Franquicias', icon: 'users' },
+  ],
+  franquicia: [],
+}
+const tabs = TABS[section]
+
+const who = await viewer(Astro)
+const managed = section === 'app' ? managedBusiness(Astro) : undefined
+const own = await findBusiness(who.userId)
+// Places this person can switch to, besides the current one.
+const places = [
+  own && section !== 'app' ? { href: '/app', label: 'Mi negocio' } : undefined,
+  who.franchiseIds.length > 0 && section !== 'franquicia' ? { href: '/franquicia', label: 'Mi franquicia' } : undefined,
+  who.isAdmin && section !== 'admin' ? { href: '/admin', label: 'Administración' } : undefined,
+].filter((place) => place !== undefined)
 ---
 <Base title={`${title} · Clientfy`}>
-  <div class="app split">
+  <div class="app split" data-section={section} data-tabs={tabs.length}>
     <nav class="sidebar glass" aria-label="Secciones">
-      <div class="sidebar-brand">Clientfy</div>
+      <div class="sidebar-brand">Clientfy{section === 'admin' && <span class="badge">Admin</span>}</div>
       {tabs.map((item) => (
         <a class="sidebar-item" href={item.href} aria-current={item.id === tab ? 'page' : undefined}>
           <Icon name={item.icon} />
           {item.label}
         </a>
       ))}
+      {places.length > 0 && <p class="sidebar-label">Cambiar a</p>}
+      {places.map((place) => <a class="sidebar-item" href={place.href}>{place.label}</a>)}
       <div style="margin-top:auto; padding: var(--space-3);"><UserButton /></div>
     </nav>
     <main class="screen">
+      {managed && (
+        <form class="acting" method="post" action="/app/administrar">
+          <span class="grow">Estás administrando <strong>{managed.name}</strong></span>
+          <input type="hidden" name="_action" value="leave" />
+          <button class="btn btn--plain" type="submit">Salir</button>
+        </form>
+      )}
       <header class="page-header">
         {back && (
           <a class="btn btn--plain" href={back.href} style="justify-self:start; padding-left:0;">
@@ -46,22 +78,56 @@ const tabs: { id: Tab; href: string; label: string; icon: IconName }[] = [
           <div class="narrow-only"><UserButton /></div>
         </div>
         {subtitle && <p class="t-subhead muted">{subtitle}</p>}
+        {places.length > 0 && (
+          <nav class="places narrow-only" aria-label="Cambiar a">
+            {places.map((place) => <a class="badge" href={place.href}>{place.label}</a>)}
+          </nav>
+        )}
       </header>
       <slot />
     </main>
-    <nav class="tabbar glass" aria-label="Secciones">
-      {tabs.map((item) => (
-        <a class="tab" href={item.href} aria-current={item.id === tab ? 'page' : undefined}>
-          <Icon name={item.icon} size={24} />
-          <span>{item.label}</span>
-        </a>
-      ))}
-    </nav>
+    {tabs.length > 0 && (
+      <nav class="tabbar glass" aria-label="Secciones">
+        {tabs.map((item) => (
+          <a class="tab" href={item.href} aria-current={item.id === tab ? 'page' : undefined}>
+            <Icon name={item.icon} size={24} />
+            <span>{item.label}</span>
+          </a>
+        ))}
+      </nav>
+    )}
   </div>
 </Base>
 
 <style is:global>
   @media (min-width: 900px) {
-    .narrow-only { display: none; }
+    .narrow-only { display: none !important; }
   }
+  .sidebar-brand { display: flex; align-items: center; gap: 8px; }
+  .sidebar-label {
+    margin: var(--space-4) var(--space-3) var(--space-1);
+    color: var(--label-2);
+    font: 600 var(--text-caption-1) / 16px var(--font);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .places { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .places .badge { min-height: 32px; padding: 6px 12px; text-decoration: none; color: var(--accent-text); }
+  .acting {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-3);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--brand-ink);
+    color: #fff;
+    font-size: var(--text-subhead);
+  }
+  .acting .btn--plain { color: #e9d6ff; min-height: 44px; }
+  /* Without a tab bar the page does not need room for it. */
+  .app[data-tabs='0'] { padding-bottom: var(--space-6); }
 </style>

@@ -2,7 +2,7 @@
 import Icon from '../components/Icon.astro'
 import Logo from '../components/Logo.astro'
 import Base from '../layouts/Base.astro'
-import { PLANS } from '@ws-agents/core/plans'
+import { OFFERS, TRIAL_DAYS } from '@ws-agents/core/access'
 
 const signedIn = Boolean(Astro.locals.auth().userId)
 const start = signedIn ? { href: '/app', label: 'Ir a mi panel' } : { href: '/sign-up', label: 'Probar gratis' }
@@ -188,10 +188,10 @@ const faqs = [
       <section class="lp-section" id="precios" aria-labelledby="precios-title">
         <div class="lp-head">
           <h2 id="precios-title" class="lp-h2">Menos que un turno extra.</h2>
-          <p class="lp-sub">Paga por las respuestas que tu asistente envía a tus clientes. Sin permanencia.</p>
+          <p class="lp-sub">Un precio por número de WhatsApp, sin límite de mensajes. Pruébalo {TRIAL_DAYS} días gratis, sin tarjeta.</p>
         </div>
         <div class="lp-plans">
-          {PLANS.map((plan) => (
+          {OFFERS.map((plan) => (
             <article class={`lp-plan${plan.featured ? ' lp-plan--featured' : ''}`}>
               {plan.featured && <p class="lp-plan-badge">El más elegido</p>}
               <h3>{plan.name}</h3>

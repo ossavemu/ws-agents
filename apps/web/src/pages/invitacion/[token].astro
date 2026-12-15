@@ -1,0 +1,91 @@
+---
+import { businesses, franchises, invites } from '@ws-agents/core/schema'
+import { and, eq, isNull } from 'drizzle-orm'
+import Logo from '../../components/Logo.astro'
+import Base from '../../layouts/Base.astro'
+import { ACTING_COOKIE, viewer } from '../../lib/roles.ts'
+import { findBusiness, getDb } from '../../lib/server.ts'
+
+const db = getDb()
+const token = (Astro.params.token ?? '').slice(0, 64)
+const who = await viewer(Astro)
+const invite = token ? await db.query.invites.findFirst({ where: eq(invites.token, token) }) : undefined
+const business = invite ? await db.query.businesses.findFirst({ where: eq(businesses.id, invite.businessId) }) : undefined
+const franchise = business?.franchiseId
+  ? await db.query.franchises.findFirst({ where: eq(franchises.id, business.franchiseId) })
+  : undefined
+
+/** Show the email the invite is for without giving it away completely. */
+const hint = (email: string) => email.replace(/^(.)(.*)(@.*)$/, (_, first: string, rest: string, domain: string) => `${first}${'•'.repeat(Math.min(rest.length, 6))}${domain}`)
+
+type Problem = { title: string; detail: string }
+let problem: Problem | undefined
+if (!invite || !business) {
+  problem = { title: 'Esta invitación no existe', detail: 'Revisa el enlace o pide uno nuevo a quien te lo mandó.' }
+} else if (invite.acceptedAt) {
+  if (business.ownerId === who.userId) {
+    return Astro.redirect('/app')
+  }
+  problem = { title: 'Esta invitación ya se usó', detail: 'Si eres el dueño, entra con la cuenta con la que la aceptaste.' }
+} else if (invite.expiresAt <= Date.now()) {
+  problem = { title: 'La invitación venció', detail: 'Pide un enlace nuevo a quien te la mandó.' }
+} else if (!who.emails.includes(invite.email)) {
+  problem = {
+    title: 'Entra con el correo invitado',
+    detail: `Esta invitación es para ${hint(invite.email)}. Cierra sesión y entra con ese correo.`,
+  }
+} else if (business.ownerId) {
+  problem = { title: 'Este negocio ya tiene dueño', detail: 'Pide ayuda a quien te mandó la invitación.' }
+} else if (await findBusiness(who.userId)) {
+  problem = {
+    title: 'Tu cuenta ya tiene un negocio',
+    detail: 'Por ahora cada cuenta maneja un solo negocio. Entra con otro correo para aceptar esta invitación.',
+  }
+}
+
+if (!problem && invite && business && Astro.request.method === 'POST') {
+  const now = Date.now()
+  // Only claims a business that still has no owner, so two clicks cannot fight over it.
+  const claimed = await db
+    .update(businesses)
+    .set({ ownerId: who.userId, updatedAt: now })
+    .where(and(eq(businesses.id, business.id), isNull(businesses.ownerId)))
+    .returning({ id: businesses.id })
+  if (claimed.length === 1) {
+    await db.update(invites).set({ acceptedAt: now }).where(eq(invites.id, invite.id))
+    Astro.cookies.delete(ACTING_COOKIE, { path: '/' })
+    return Astro.redirect('/app/whatsapp')
+  }
+  problem = { title: 'Este negocio ya tiene dueño', detail: 'Pide ayuda a quien te mandó la invitación.' }
+}
+---
+<Base title="Invitación · Clientfy">
+  <main class="screen invite">
+    <div class="stack center">
+      <Logo size={56} />
+      {problem ? (
+        <>
+          <h1 class="t-title-1">{problem.title}</h1>
+          <p class="t-body muted">{problem.detail}</p>
+          <a class="btn btn--tinted btn--block" href="/app">Ir a Clientfy</a>
+        </>
+      ) : (
+        <>
+          <h1 class="t-title-1">Te invitaron a {business!.name}</h1>
+          <p class="t-body muted">
+            {franchise ? `${franchise.name} configuró` : 'Alguien configuró'} un asistente de WhatsApp para tu negocio.
+            Al aceptar, verás tus clientes, citas y conversaciones, y podrás conectar tu WhatsApp.
+          </p>
+          <form method="post" class="stack" style="width:100%">
+            <button class="btn btn--prominent btn--block" type="submit">Aceptar y entrar</button>
+          </form>
+        </>
+      )}
+    </div>
+  </main>
+</Base>
+
+<style is:global>
+  .invite { min-height: 100dvh; display: grid; place-items: center; max-width: 440px; }
+  .invite .stack { justify-items: center; text-align: center; }
+</style>

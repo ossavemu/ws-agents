@@ -1,0 +1,83 @@
+---
+import { businesses } from '@ws-agents/core/schema'
+import { like, or } from 'drizzle-orm'
+import Icon from '../../components/Icon.astro'
+import AppShell from '../../layouts/AppShell.astro'
+import { accessLabel, businessRows, waLabel } from '../../lib/console.ts'
+import { requireAdmin } from '../../lib/roles.ts'
+
+const admin = await requireAdmin(Astro)
+if (admin instanceof Response) {
+  return admin
+}
+
+const FILTERS = [
+  { id: 'todos', label: 'Todos' },
+  { id: 'trial', label: 'En prueba' },
+  { id: 'active', label: 'Activos' },
+  { id: 'expired', label: 'Vencidos' },
+  { id: 'suspended', label: 'Pausados' },
+  { id: 'franquicia', label: 'De franquicia' },
+] as const
+const query = (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 80)
+const filter = FILTERS.find((item) => item.id === Astro.url.searchParams.get('estado'))?.id ?? 'todos'
+
+const all = await businessRows(
+  query ? or(like(businesses.name, `%${query}%`), like(businesses.slug, `%${query}%`)) : undefined,
+)
+const rows = all.filter((row) =>
+  filter === 'todos' ? true : filter === 'franquicia' ? row.access.source === 'franchise' : row.access.state === filter,
+)
+const counts = {
+  total: all.length,
+  trial: all.filter((row) => row.access.state === 'trial').length,
+  active: all.filter((row) => row.access.state === 'active').length,
+  online: all.filter((row) => row.wa === 'open').length,
+}
+const href = (estado: string) => `/admin?${new URLSearchParams({ ...(query ? { q: query } : {}), estado })}`
+---
+<AppShell title="Negocios" tab="negocios" section="admin" subtitle="Todos los negocios de Clientfy.">
+  <div class="stack">
+    <div class="stats">
+      <div class="stat"><strong>{counts.total}</strong><span class="t-footnote muted">Negocios</span></div>
+      <div class="stat"><strong>{counts.trial}</strong><span class="t-footnote muted">En prueba</span></div>
+      <div class="stat"><strong>{counts.online}</strong><span class="t-footnote muted">Con WhatsApp</span></div>
+    </div>
+
+    <form method="get" role="search">
+      <input class="field" type="search" name="q" value={query} placeholder="Buscar por nombre" aria-label="Buscar negocio" />
+      <input type="hidden" name="estado" value={filter} />
+    </form>
+
+    <nav class="chips" aria-label="Filtrar por estado">
+      {FILTERS.map((item) => (
+        <a class="chip" href={href(item.id)} aria-current={item.id === filter ? 'true' : undefined}>{item.label}</a>
+      ))}
+    </nav>
+
+    <div class="list">
+      {rows.length === 0 ? (
+        <div class="empty">
+          <Icon name="store" size={32} />
+          <p class="t-headline">{query || filter !== 'todos' ? 'Nada con ese filtro' : 'Todavía no hay negocios'}</p>
+        </div>
+      ) : (
+        rows.map((row) => {
+          const label = accessLabel(row.access)
+          return (
+            <a class="list-row" href={`/admin/negocios/${row.business.id}`}>
+              <span class="grow">
+                <span class="t-body truncate" style="display:block">{row.business.name}</span>
+                <span class="t-footnote muted">
+                  {row.franchise ? row.franchise.name : 'Directo'} · {waLabel(row.wa)}{row.business.ownerId ? '' : ' · Sin dueño'}
+                </span>
+              </span>
+              <span class="badge" data-tone={label.tone}>{label.text}</span>
+              <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+            </a>
+          )
+        })
+      )}
+    </div>
+  </div>
+</AppShell>
