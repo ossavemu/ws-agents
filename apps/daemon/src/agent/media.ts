@@ -4,7 +4,8 @@ import type { MediaKind } from './text.ts'
 export type MediaConfig = {
   /** Google AI Studio key, for images and documents (Gemini). Empty: off. */
   googleApiKey: string
-  googleModel: string
+  /** Tried in order; the next one is used when a model is busy, missing or slow. */
+  googleModels: string[]
   /** Deepgram key, for voice notes. Empty: off. */
   deepgramApiKey: string
   /** Files one business may have read per day, across both services. */
@@ -132,35 +133,54 @@ export async function transcribe(
   return data.results?.channels?.[0]?.alternatives?.[0]?.transcript?.trim() ?? ''
 }
 
-/** Gemini reads an image or document inline and answers the prompt. */
+/** Gemini reads an image or document inline and answers the prompt, falling through busy models. */
 export async function describe(
-  config: Pick<MediaConfig, 'googleApiKey' | 'googleModel' | 'timeoutMs'>,
+  config: Pick<MediaConfig, 'googleApiKey' | 'googleModels' | 'timeoutMs'>,
   fetchFn: FetchFn,
   data: Buffer,
   mimetype: string,
   prompt: string,
 ): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.googleModel)}:generateContent`
-  const response = await fetchFn(url, {
-    method: 'POST',
-    headers: { 'x-goog-api-key': config.googleApiKey, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [{ inline_data: { mime_type: mimetype, data: data.toString('base64') } }, { text: prompt }],
-        },
-      ],
-      generationConfig: { temperature: 0.2, maxOutputTokens: 2_048 },
-    }),
-    signal: AbortSignal.timeout(config.timeoutMs),
-  })
-  if (!response.ok) {
-    throw new Error(`Gemini HTTP ${response.status}`)
+  const failures: string[] = []
+  for (const model of config.googleModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+    try {
+      const response = await fetchFn(url, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': config.googleApiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [{ inline_data: { mime_type: mimetype, data: data.toString('base64') } }, { text: prompt }],
+            },
+          ],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 1_024 },
+        }),
+        signal: AbortSignal.timeout(config.timeoutMs),
+      })
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        throw new Error(`Gemini HTTP ${response.status}`)
+      }
+      if (!response.ok) {
+        failures.push(`${model}: HTTP ${response.status}`)
+        continue
+      }
+      const body = (await response.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+      const text = (body.candidates?.[0]?.content?.parts ?? [])
+        .map((part) => part.text ?? '')
+        .join('')
+        .trim()
+      if (text) {
+        return text
+      }
+      failures.push(`${model}: empty answer`)
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Gemini HTTP')) {
+        throw error
+      }
+      failures.push(`${model}: ${error instanceof Error ? error.name : 'error'}`)
+    }
   }
-  const body = (await response.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
-  return (body.candidates?.[0]?.content?.parts ?? [])
-    .map((part) => part.text ?? '')
-    .join('')
-    .trim()
+  throw new Error(`No Gemini model answered (${failures.join('; ')})`)
 }

@@ -69,6 +69,7 @@ const now = Date.now()
         rows.map((contact) => {
           const name = contact.name || contact.pushName || (contact.phone ? `+${contact.phone}` : 'Cliente')
           const paused = contact.botPausedUntil !== null && contact.botPausedUntil > now
+          const blocked = contact.blockedUntil !== null && contact.blockedUntil > now
           return (
             <a class="list-row" href={`/app/clientes/${contact.id}`}>
               <span class="avatar" aria-hidden="true">{initials(name)}</span>
@@ -76,7 +77,13 @@ const now = Date.now()
                 <span class="t-body truncate" style="display:block">{name}</span>
                 <span class="t-footnote muted">{contact.phone ? `+${contact.phone}` : 'Sin número'}{contact.lastMessageAt ? ` · ${timeAgo(contact.lastMessageAt, now)}` : ''}</span>
               </span>
-              {paused && <span class="badge">Atiendes tú</span>}
+              {blocked ? (
+                <span class="badge" data-tone="warn">Bloqueado</span>
+              ) : contact.flag ? (
+                <span class="badge" data-tone="warn">Revisar</span>
+              ) : (
+                paused && <span class="badge">Atiendes tú</span>
+              )}
               <span class="chevron"><Icon name="chevronRight" size={16} /></span>
             </a>
           )

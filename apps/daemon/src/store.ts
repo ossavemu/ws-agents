@@ -5,9 +5,10 @@ import { isBookable } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { newId } from '@ws-agents/core/db'
 import type { Appointment, Business, Contact, WaStatus } from '@ws-agents/core/schema'
-import { businesses, contacts, messages, waSessions } from '@ws-agents/core/schema'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { appointments, businesses, contacts, messages, waSessions } from '@ws-agents/core/schema'
+import { and, asc, count, desc, eq, gte, sql } from 'drizzle-orm'
 import type { HistoryItem } from './agent/prompt.ts'
+import type { Activity } from './guard/features.ts'
 
 /** Everything the daemon reads or writes in Turso. */
 export class Store {
@@ -72,6 +73,8 @@ export class Store {
       pushName,
       notes: '',
       botPausedUntil: null,
+      blockedUntil: null,
+      flag: '',
       lastMessageAt: now,
       createdAt: now,
       updatedAt: now,
@@ -132,6 +135,43 @@ export class Store {
   /** Whether a slot could be booked right now, without booking it (for the simulator). */
   async checkSlot(business: Business, startsAt: number, now: number): Promise<boolean> {
     return business.bookingEnabled && isBookable(await slotQuery(this.#db, business, now), startsAt) !== null
+  }
+
+  /** This contact's messages since `since`, oldest first, for the decision model. */
+  async activity(contactId: string, since: number): Promise<Activity[]> {
+    return this.#db
+      .select({ at: messages.createdAt, author: messages.author, body: messages.body })
+      .from(messages)
+      .where(and(eq(messages.contactId, contactId), gte(messages.createdAt, since)))
+      .orderBy(asc(messages.createdAt), asc(sql`rowid`))
+  }
+
+  async cancellations(contactId: string, since: number): Promise<number> {
+    const [row] = await this.#db
+      .select({ n: count() })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.contactId, contactId),
+          eq(appointments.status, 'cancelled'),
+          gte(appointments.startsAt, since),
+        ),
+      )
+    return row?.n ?? 0
+  }
+
+  /** Replies the assistant sent for this business since `since`, for plan limits. */
+  async repliesSince(businessId: string, since: number): Promise<number> {
+    const [row] = await this.#db
+      .select({ n: count() })
+      .from(messages)
+      .where(and(eq(messages.businessId, businessId), eq(messages.author, 'assistant'), gte(messages.createdAt, since)))
+    return row?.n ?? 0
+  }
+
+  /** Record what the decision model saw; a `blockedUntil` in the future silences the contact, null lifts it. */
+  async flagContact(contactId: string, flag: string, blockedUntil: number | null): Promise<void> {
+    await this.#db.update(contacts).set({ flag, blockedUntil, updatedAt: Date.now() }).where(eq(contacts.id, contactId))
   }
 
   /** Keep the name a customer gave when booking, unless the owner already set one. */

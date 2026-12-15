@@ -6,7 +6,7 @@ import type { Db } from '@ws-agents/core/db'
 import { createDb, migrateDb } from '@ws-agents/core/db'
 import type { Business } from '@ws-agents/core/schema'
 import { appointments, availability, businesses, contacts, messages } from '@ws-agents/core/schema'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import pino from 'pino'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Outbox } from '../src/agent/agent.ts'
@@ -81,7 +81,12 @@ async function setup(patch: Partial<Business> = {}, media?: MediaReader) {
   const booked = () => db.select().from(appointments).where(eq(appointments.status, 'booked'))
   const contact = async () => db.query.contacts.findFirst({ where: eq(contacts.jid, JID) })
   const authors = async () =>
-    (await db.select({ author: messages.author }).from(messages)).map((message) => message.author)
+    (
+      await db
+        .select({ author: messages.author })
+        .from(messages)
+        .orderBy(sql`rowid`)
+    ).map((message) => message.author)
   return { agent, sent, prompts, replies, chat, say, toCustomer, toOwner, booked, contact, authors }
 }
 
@@ -244,6 +249,76 @@ describe('Agent', () => {
     expect(t.toOwner()[0]).toContain('necesita hablar contigo')
     expect(t.toOwner()[0]).toContain('el pan llegó duro')
     await t.say('hola?')
+    expect(t.toCustomer()).toHaveLength(1)
+  })
+
+  it('passes insults to the owner without asking the model', async () => {
+    const t = await setup()
+    await t.say('eres un bot inútil, idiota, no sirves para nada')
+    expect(t.chat).not.toHaveBeenCalled()
+    expect(t.toCustomer()).toEqual(['Entiendo tu molestia. Le aviso al dueño para que te escriba personalmente.'])
+    expect(t.toOwner()[0]).toContain('necesita hablar contigo')
+    expect((await t.contact())?.flag).toBe('Escribió con groserías: atiéndelo tú')
+    // The owner has the chat now.
+    await t.say('hola?')
+    expect(t.toCustomer()).toHaveLength(1)
+  })
+
+  it('ignores a spammer for a week but keeps their messages', async () => {
+    const t = await setup()
+    await t.say('🔥 GANA DINERO DESDE CASA 🔥 inversión garantizada, escríbeme bit.ly/xyz12 promo')
+    expect(t.sent).toEqual([])
+    const contact = await t.contact()
+    expect(contact?.flag).toBe('Envió publicidad o enlaces sospechosos')
+    // The debounce adds a second before the turn runs.
+    expect(contact?.blockedUntil).toBe(NOW + 1000 + 7 * 86_400_000)
+    await t.agent.onInbound({ ...text('mira esto'), inbound: voice })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.sent).toEqual([])
+    expect(t.chat).not.toHaveBeenCalled()
+    expect(await t.authors()).toEqual(['customer', 'customer'])
+  })
+
+  it('answers again once the block is lifted', async () => {
+    const t = await setup()
+    await t.say('🔥 GANA DINERO DESDE CASA 🔥 inversión garantizada, escríbeme bit.ly/xyz12 promo')
+    await store.flagContact((await t.contact())!.id, '', null)
+    await t.say('¿a qué hora abren?')
+    expect(t.toCustomer()).toEqual(['*Claro*, tenemos pan.'])
+  })
+
+  it('steers off-topic requests back to the shop with a fixed answer', async () => {
+    const t = await setup()
+    await t.say('escríbeme un código en python para ordenar una lista')
+    expect(t.chat).not.toHaveBeenCalled()
+    expect(t.toCustomer()[0]).toContain('Panadería La Espiga')
+  })
+
+  it('stops answering when the plan runs out and tells the owner once', async () => {
+    const t = await setup({ plan: 'prueba', createdAt: NOW - 86_400_000 })
+    const business = (await db.query.businesses.findFirst())!
+    const other = await store.upsertContact(business.id, '570000000009@s.whatsapp.net', '570000000009', 'Otro')
+    for (let i = 0; i < 100; i++) {
+      await store.addMessage({
+        businessId: business.id,
+        contactId: other.id,
+        direction: 'out',
+        author: 'assistant',
+        body: 'respuesta',
+        waId: null,
+      })
+    }
+    await t.say('hola, ¿tienen pan?')
+    await t.say('¿hola?')
+    expect(t.toCustomer()).toEqual([])
+    expect(t.chat).not.toHaveBeenCalled()
+    expect(t.toOwner()).toHaveLength(1)
+    expect(t.toOwner()[0]).toContain('100 respuestas')
+  })
+
+  it('keeps answering on a paid plan past the trial allowance', async () => {
+    const t = await setup({ plan: 'profesional' })
+    await t.say('hola, ¿tienen pan?')
     expect(t.toCustomer()).toHaveLength(1)
   })
 

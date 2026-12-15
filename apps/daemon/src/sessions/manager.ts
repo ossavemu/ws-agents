@@ -1,11 +1,14 @@
 import { mkdir } from 'node:fs/promises'
 import type { SessionState, SimulateRequest, SimulateResponse } from '@ws-agents/core/daemon-api'
 import type { Logger } from 'pino'
+import type { Business } from '@ws-agents/core/schema'
 import { Agent } from '../agent/agent.ts'
 import type { AgentOptions } from '../agent/agent.ts'
 import type { ChatFn } from '../agent/llm.ts'
 import type { MediaReader } from '../agent/media.ts'
 import { runTurn } from '../agent/turn.ts'
+import type { Decision } from '../guard/guard.ts'
+import { decide } from '../guard/guard.ts'
 import type { Store } from '../store.ts'
 import { WaSession } from './session.ts'
 
@@ -94,6 +97,18 @@ export class SessionManager {
       throw new NotFoundError(`business ${businessId} not found`)
     }
     const notes: string[] = []
+    // The simulator has no timestamps: space the history like a normal chat, the new message last.
+    const recent = [...request.history, { author: 'customer' as const, body: request.text }].map((item, i, all) => ({
+      ...item,
+      at: now - (all.length - 1 - i) * 30_000,
+    }))
+    const decision = decide(
+      { now, incoming: [request.text], recent, cancels: 0 },
+      { shopName: business.name, previousFlag: '' },
+    )
+    if (decision.action !== 'reply') {
+      return { reply: decision.reply ?? '', model: 'modelo de decisiones', notes: [explain(decision, business)] }
+    }
     const result = await runTurn(
       { chat: this.#chat, store: this.#store, publicAppUrl: this.#options.publicAppUrl },
       {
@@ -198,4 +213,28 @@ export class NotFoundError extends Error {
     super(message)
     this.name = 'NotFoundError'
   }
+}
+
+/** What the decision model's verdict would do on WhatsApp, in words for the owner. */
+function explain(decision: Decision, business: Business): string {
+  const sure = `(${Math.round(decision.confidence * 100)}% seguro)`
+  switch (decision.action) {
+    case 'handoff':
+      return `El modelo de decisiones vio groserías ${sure}. En WhatsApp le pasaríamos el chat a ${business.ownerPhone ? 'tu número personal' : 'ti'} y el asistente dejaría de responder ahí.`
+    case 'block':
+      return `El modelo de decisiones marcó esto como «${decision.flag ?? decision.label}» ${sure}. En WhatsApp el asistente no le respondería a este número por ${duration(decision.blockMs ?? 0)}. Puedes quitar el bloqueo desde Clientes.`
+    case 'canned':
+      return `El modelo de decisiones marcó esto como «${decision.flag ?? decision.label}» ${sure}. Se responde con un texto fijo, sin gastar inteligencia artificial.`
+    case 'reply':
+      return ''
+  }
+}
+
+function duration(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 60) {
+    return `${minutes} minutos`
+  }
+  const hours = Math.round(minutes / 60)
+  return hours < 48 ? `${hours} horas` : `${Math.round(hours / 24)} días`
 }

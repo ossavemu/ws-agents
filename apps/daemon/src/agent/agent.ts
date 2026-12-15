@@ -1,7 +1,10 @@
 import { describeInstant } from '@ws-agents/core/booking'
 import { formatPhone, phoneToJid } from '@ws-agents/core/phone'
+import type { Quota } from '@ws-agents/core/plans'
+import { periodStart, planFor, quotaOf } from '@ws-agents/core/plans'
 import type { Business, Contact } from '@ws-agents/core/schema'
 import type { Logger } from 'pino'
+import { decide } from '../guard/guard.ts'
 import type { Store } from '../store.ts'
 import { ChatDebouncer } from './debounce.ts'
 import type { ChatFn } from './llm.ts'
@@ -29,6 +32,10 @@ export type AgentStore = Pick<
   | 'bookSlot'
   | 'cancelAppointment'
   | 'nameContact'
+  | 'activity'
+  | 'cancellations'
+  | 'repliesSince'
+  | 'flagContact'
 >
 
 export type AgentOptions = {
@@ -51,6 +58,7 @@ export type InboundEvent = {
 export type OwnerEvent = { jid: string; phone: string; text: string; waId: string | null }
 
 export const FALLBACK_REPLY = 'Gracias por escribirnos. En un momento te respondemos.'
+const DAY = 86_400_000
 const MEDIA_LABELS: Record<string, string> = {
   audio: '[El cliente envió una nota de voz]',
   image: '[El cliente envió una imagen]',
@@ -71,6 +79,7 @@ export class Agent {
   readonly #debouncer: ChatDebouncer
   readonly #chats = new Map<string, { jid: string }>()
   readonly #lastFallback = new Map<string, number>()
+  readonly #quotaWarned = new Set<string>()
   readonly #media: MediaReader | undefined
 
   constructor(input: {
@@ -103,9 +112,15 @@ export class Agent {
     if (business?.ownerPhone && event.phone === business.ownerPhone) {
       return
     }
-    const body =
-      event.inbound.kind === 'text' ? event.inbound.text : await this.#readMedia(event.inbound, event.download)
     const contact = await this.#store.upsertContact(this.#businessId, event.jid, event.phone, event.pushName)
+    // A blocked contact's messages are kept for the owner but cost nothing: no reading, no reply.
+    const blocked = isBlocked(contact, this.#now())
+    const body =
+      event.inbound.kind === 'text'
+        ? event.inbound.text
+        : blocked
+          ? labelFor(event.inbound)
+          : await this.#readMedia(event.inbound, event.download)
     await this.#store.addMessage({
       businessId: this.#businessId,
       contactId: contact.id,
@@ -114,6 +129,9 @@ export class Agent {
       body,
       waId: event.waId,
     })
+    if (blocked) {
+      return
+    }
     this.#chats.set(contact.id, { jid: event.jid })
     this.#debouncer.push(contact.id, body)
   }
@@ -130,7 +148,7 @@ export class Agent {
             download,
           })
         : null
-    return [read ?? MEDIA_LABELS[inbound.media], inbound.caption].filter(Boolean).join(' ')
+    return read ? [read, inbound.caption].filter(Boolean).join(' ') : labelFor(inbound)
   }
 
   /**
@@ -161,10 +179,48 @@ export class Agent {
     if (!contact || isPaused(contact, this.#now())) {
       return
     }
+    const now = this.#now()
+    if (isBlocked(contact, now)) {
+      return
+    }
+    const plan = planFor(business.plan)
+    const quota = quotaOf(plan, await this.#store.repliesSince(business.id, periodStart(plan, business, now)))
+    if (quota.exhausted) {
+      await this.#warnQuota(business, quota, now)
+      return
+    }
+    const decision = decide(
+      {
+        now,
+        incoming: items,
+        recent: await this.#store.activity(contactId, now - DAY),
+        cancels: await this.#store.cancellations(contactId, now - 30 * DAY),
+      },
+      { shopName: business.name, previousFlag: contact.flag },
+    )
+    if (decision.action !== 'reply') {
+      this.#logger.info(
+        {
+          businessId: this.#businessId,
+          label: decision.label,
+          action: decision.action,
+          confidence: Number(decision.confidence.toFixed(3)),
+          reasons: decision.reasons.map((reason) => reason.feature),
+        },
+        'decision model stepped in',
+      )
+      await this.#store.flagContact(contactId, decision.flag ?? '', decision.blockMs ? now + decision.blockMs : null)
+      if (decision.reply) {
+        await this.#deliver(chat.jid, contactId, decision.reply)
+      }
+      if (decision.action === 'handoff') {
+        await this.#liveEffects(business, contact, items.join('\n'), now).handoff()
+      }
+      return
+    }
     await this.#outbox.setTyping(chat.jid, true).catch(() => undefined)
     try {
       const recent = await this.#store.history(contactId, this.#options.historyLimit + items.length)
-      const now = this.#now()
       const incoming = items.join('\n')
       let text: string
       try {
@@ -193,21 +249,38 @@ export class Agent {
         this.#lastFallback.set(contactId, now)
         text = FALLBACK_REPLY
       }
-      if (!text) {
-        return
+      if (text) {
+        await this.#deliver(chat.jid, contactId, text)
       }
-      const waId = await this.#outbox.sendText(chat.jid, text)
-      await this.#store.addMessage({
-        businessId: this.#businessId,
-        contactId,
-        direction: 'out',
-        author: 'assistant',
-        body: text,
-        waId: waId ?? null,
-      })
     } finally {
       await this.#outbox.setTyping(chat.jid, false).catch(() => undefined)
     }
+  }
+
+  async #deliver(jid: string, contactId: string, text: string): Promise<void> {
+    const waId = await this.#outbox.sendText(jid, text)
+    await this.#store.addMessage({
+      businessId: this.#businessId,
+      contactId,
+      direction: 'out',
+      author: 'assistant',
+      body: text,
+      waId: waId ?? null,
+    })
+  }
+
+  /** Tell the owner once per period that the plan ran out and customers are not being answered. */
+  async #warnQuota(business: Business, quota: Quota, now: number): Promise<void> {
+    const key = `${business.id}:${periodStart(quota.plan, business, now)}`
+    if (this.#quotaWarned.has(key)) {
+      return
+    }
+    this.#quotaWarned.add(key)
+    this.#logger.warn({ businessId: business.id, plan: quota.plan.id, used: quota.used }, 'plan replies used up')
+    await this.#notifyOwner(
+      business,
+      `⚠️ Tu asistente ya envió las ${quota.limit} respuestas de tu plan ${quota.plan.name}. Tus clientes no están recibiendo respuesta automática. Entra a Clientfy para ampliar tu plan.`,
+    )
   }
 
   #liveEffects(business: Business, contact: Contact, incoming: string, now: number): Effects {
@@ -270,6 +343,14 @@ export class Agent {
   stop(): void {
     this.#debouncer.clear()
   }
+}
+
+export function isBlocked(contact: Pick<Contact, 'blockedUntil'>, now: number): boolean {
+  return contact.blockedUntil !== null && contact.blockedUntil > now
+}
+
+function labelFor(inbound: Extract<Inbound, { kind: 'media' }>): string {
+  return [MEDIA_LABELS[inbound.media], inbound.caption].filter(Boolean).join(' ')
 }
 
 export function isPaused(contact: Pick<Contact, 'botPausedUntil'>, now: number): boolean {

@@ -5,7 +5,7 @@ import { createMediaReader } from '../src/agent/media.ts'
 
 const config: MediaConfig = {
   googleApiKey: 'g-key',
-  googleModel: 'gemini-test',
+  googleModels: ['gemini-test'],
   deepgramApiKey: 'd-key',
   perBusinessDaily: 2,
   totalDaily: 3,
@@ -90,6 +90,20 @@ describe('createMediaReader', () => {
     const on = createMediaReader(config, logger, fakeFetch([]))
     await expect(on('b1', file({ bytes: 50 * 1024 * 1024, download }))).resolves.toBeNull()
     expect(downloads).toBe(0)
+  })
+
+  it('tries the next Gemini model when one is busy', async () => {
+    const asked: string[] = []
+    const read = createMediaReader({ ...config, googleModels: ['busy', 'ok'] }, logger, (async (url: string) => {
+      asked.push(String(url).includes('/busy:') ? 'busy' : 'ok')
+      return String(url).includes('/busy:')
+        ? new Response('{}', { status: 503 })
+        : Response.json({ candidates: [{ content: { parts: [{ text: 'Una foto de un pastel.' }] } }] })
+    }) as typeof fetch)
+    await expect(read('b1', file({ kind: 'image', mimetype: 'image/png' }))).resolves.toBe(
+      '[Imagen del cliente: Una foto de un pastel.]',
+    )
+    expect(asked).toEqual(['busy', 'ok'])
   })
 
   it('falls back when the service fails', async () => {

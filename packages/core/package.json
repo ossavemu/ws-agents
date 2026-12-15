@@ -9,7 +9,8 @@
     "./phone": "./src/phone.ts",
     "./daemon-api": "./src/daemon-api.ts",
     "./env": "./src/env.ts",
-    "./appointments": "./src/appointments.ts"
+    "./appointments": "./src/appointments.ts",
+    "./plans": "./src/plans.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

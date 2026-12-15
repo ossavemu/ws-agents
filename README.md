@@ -56,13 +56,15 @@ short holding reply instead. Check the keys you set with
 
 ## Scripts
 
-| Command                     | What it does                                                       |
-| --------------------------- | ------------------------------------------------------------------ |
-| `pnpm dev`                  | Daemon and web together, with reload                               |
-| `pnpm check`                | Lint, format check, typecheck, tests, build: run before every push |
-| `pnpm lint` / `pnpm format` | oxlint and oxfmt                                                   |
-| `pnpm db:generate`          | New migration after changing `packages/core/src/schema.ts`         |
-| `pnpm db:migrate`           | Apply migrations to `DATABASE_URL`                                 |
+| Command                                       | What it does                                                       |
+| --------------------------------------------- | ------------------------------------------------------------------ |
+| `pnpm dev`                                    | Daemon and web together, with reload                               |
+| `pnpm check`                                  | Lint, format check, typecheck, tests, build: run before every push |
+| `pnpm lint` / `pnpm format`                   | oxlint and oxfmt                                                   |
+| `pnpm db:generate`                            | New migration after changing `packages/core/src/schema.ts`         |
+| `pnpm db:migrate`                             | Apply migrations to `DATABASE_URL`                                 |
+| `pnpm --filter @ws-agents/daemon guard:train` | Retrain the decision model and print its scores                    |
+| `pnpm --filter @ws-agents/daemon keys:check`  | Check the API keys in `.env` work, without printing them           |
 
 ## Configuration
 

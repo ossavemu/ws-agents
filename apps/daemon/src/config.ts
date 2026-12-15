@@ -44,6 +44,21 @@ export const DEFAULT_MODELS = [
   'nvidia/nemotron-3.5-lightning:free',
 ] as const
 
+/** Gemini models, fastest first. Checked on 2026-12-15: flash-lite answered in under 1.5 s. */
+export const DEFAULT_GOOGLE_MODELS = [
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-latest',
+] as const
+
+function listFrom(value: string | undefined, fallback: readonly string[]): string[] {
+  const listed = (value ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  return listed.length > 0 ? listed : [...fallback]
+}
+
 /** OpenRouter's router across its free models. */
 export const FREE_ROUTER = 'openrouter/free'
 
@@ -77,11 +92,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     media: {
       googleApiKey: env.GOOGLE_API_KEY ?? '',
-      googleModel: env.GOOGLE_MODEL || 'gemini-flash-latest',
+      googleModels: listFrom(env.GOOGLE_MODELS, DEFAULT_GOOGLE_MODELS),
       deepgramApiKey: env.DEEPGRAM_API_KEY ?? '',
       perBusinessDaily: intFrom(env.MEDIA_DAILY_PER_BUSINESS, 30),
       totalDaily: intFrom(env.MEDIA_DAILY_TOTAL, 200),
-      timeoutMs: 60_000,
+      timeoutMs: 25_000,
     },
     debounceMs: intFrom(env.REPLY_DEBOUNCE_MS, 3_000),
     historyLimit: intFrom(env.HISTORY_LIMIT, 16),

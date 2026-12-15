@@ -19,6 +19,7 @@ export function fakeBusiness(patch: Partial<Business> = {}): Business {
     bookingEnabled: true,
     timezone: 'America/Bogota',
     slotMinutes: 30,
+    plan: 'prueba',
     createdAt: 0,
     updatedAt: 0,
     ...patch,

@@ -63,7 +63,7 @@ const results = [
       'text/plain',
       'Resume en una frase.',
     )
-    return `${config.media.googleModel} read a test document (${text.length} chars)`
+    return `Gemini read a test document (${text.length} chars)`
   }),
   await check('Deepgram (DEEPGRAM_API_KEY)', Boolean(config.media.deepgramApiKey), async () => {
     await transcribe(config.media, fetch, toneWav(), 'audio/wav')

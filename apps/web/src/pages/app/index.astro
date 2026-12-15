@@ -1,5 +1,6 @@
 ---
 import { describeInstant } from '@ws-agents/core/booking'
+import { periodStart, planFor, quotaOf } from '@ws-agents/core/plans'
 import type { WaStatus } from '@ws-agents/core/schema'
 import { appointments, contacts, messages, waSessions } from '@ws-agents/core/schema'
 import { and, count, desc, eq, gte } from 'drizzle-orm'
@@ -32,7 +33,8 @@ try {
 
 const now = Date.now()
 const startOfDay = now - 24 * 60 * 60_000
-const [[clientCount], [todayMessages], upcoming, recent] = await Promise.all([
+const plan = planFor(business.plan)
+const [[clientCount], [todayMessages], upcoming, recent, [replies]] = await Promise.all([
   db.select({ n: count() }).from(contacts).where(eq(contacts.businessId, business.id)),
   db
     .select({ n: count() })
@@ -50,7 +52,20 @@ const [[clientCount], [todayMessages], upcoming, recent] = await Promise.all([
     .where(eq(contacts.businessId, business.id))
     .orderBy(desc(contacts.lastMessageAt))
     .limit(5),
+  db
+    .select({ n: count() })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.businessId, business.id),
+        eq(messages.author, 'assistant'),
+        gte(messages.createdAt, periodStart(plan, business, now)),
+      ),
+    ),
 ])
+const quota = quotaOf(plan, replies?.n ?? 0)
+const usedShare = quota.limit ? Math.min(1, quota.used / quota.limit) : 0
+const numbers = new Intl.NumberFormat('es-CO')
 
 const live = status === 'open' && business.botEnabled
 const headline = !daemonOnline
@@ -97,6 +112,27 @@ const detail = !daemonOnline
       <div class="stat"><strong>{upcoming.length}</strong><span class="t-footnote muted">Próximas citas</span></div>
     </div>
 
+    <section class="plan-card" aria-labelledby="plan" data-state={quota.exhausted ? 'out' : usedShare >= 0.8 ? 'low' : 'ok'}>
+      <div class="plan-head">
+        <h2 id="plan" class="t-headline">Plan {plan.name}</h2>
+        <span class="t-footnote muted">{plan.period === 'month' ? 'Este mes' : 'No se renueva'}</span>
+      </div>
+      {quota.limit === null ? (
+        <p class="t-subhead muted">{numbers.format(quota.used)} respuestas enviadas. Sin límite.</p>
+      ) : (
+        <>
+          <meter class="plan-meter" min="0" max={quota.limit} value={quota.used} low={quota.limit * 0.8} high={quota.limit * 0.95} optimum={0}
+            aria-label={`${quota.used} de ${quota.limit} respuestas usadas`}></meter>
+          <p class="t-subhead">
+            <strong>{numbers.format(quota.used)}</strong> de {numbers.format(quota.limit)} respuestas
+            {quota.exhausted
+              ? '. Se acabaron: tus clientes no reciben respuesta automática.'
+              : ` · te quedan ${numbers.format(quota.left ?? 0)}`}
+          </p>
+        </>
+      )}
+    </section>
+
     <section aria-labelledby="citas">
       <h2 id="citas" class="list-section-header">Próximas citas</h2>
       <div class="list">
@@ -125,6 +161,7 @@ const detail = !daemonOnline
           recent.map((contact) => {
             const name = contact.name || contact.pushName || (contact.phone ? `+${contact.phone}` : 'Cliente')
             const paused = contact.botPausedUntil !== null && contact.botPausedUntil > now
+            const blocked = contact.blockedUntil !== null && contact.blockedUntil > now
             return (
               <a class="list-row" href={`/app/clientes/${contact.id}`}>
                 <span class="avatar" aria-hidden="true">{initials(name)}</span>
@@ -132,7 +169,13 @@ const detail = !daemonOnline
                   <span class="t-body truncate" style="display:block">{name}</span>
                   <span class="t-footnote muted">{timeAgo(contact.lastMessageAt, now)}</span>
                 </span>
-                {paused && <span class="badge">Atiendes tú</span>}
+                {blocked ? (
+                  <span class="badge" data-tone="warn">Bloqueado</span>
+                ) : contact.flag ? (
+                  <span class="badge" data-tone="warn">Revisar</span>
+                ) : (
+                  paused && <span class="badge">Atiendes tú</span>
+                )}
                 <span class="chevron"><Icon name="chevronRight" size={16} /></span>
               </a>
             )

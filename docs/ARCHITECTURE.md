@@ -42,6 +42,9 @@ browser ──HTTPS──▶ apps/web (Astro SSR, Vercel)
   `listSlots` drops wall times that do not exist (DST gaps), busy overlaps and slots
   too close to now. `isBookable` re-checks a slot on the server before inserting.
 - `daemon-api.ts`: the HTTP contract both apps share.
+- `plans.ts`: the plans from clientfy.com.mx (Prueba: 100 replies in total;
+  Profesional: $990 MXN, 1,000 replies a month; Empresarial: no limit). Only replies
+  the assistant sends count. The landing page draws its prices from here.
 
 ### apps/daemon
 
@@ -69,6 +72,20 @@ browser ──HTTPS──▶ apps/web (Astro SSR, Vercel)
   profile, the last 16 messages and the next free slots. `llm.ts` walks a list of
   OpenRouter `:free` models and falls through on errors or empty answers. When the
   owner writes from their own phone, the assistant pauses in that chat for 12 hours.
+- `guard/`: a small local decision model that runs before every turn, with no network
+  and no cost. It turns the last day of the chat into 13 numbers (message burst,
+  repeats, insults, prompt-injection phrases, links, promo words, off-topic requests,
+  replies spent today, recent cancellations…) and a softmax regression picks one of
+  `ok`, `flood`, `insult`, `injection`, `spam`, `offTopic`. Below 70 % confidence it
+  does nothing. Otherwise: a flood is paused for 10 minutes, insults go to the owner,
+  injection and off-topic requests get a fixed answer without spending a model call
+  (a second injection blocks for a day), spam is ignored for a week. Every decision
+  leaves a note (`contacts.flag`) that the owner sees and can clear. Weights are
+  trained on invented conversations by `pnpm --filter @ws-agents/daemon guard:train`
+  (deterministic seed; it fails under 90 % macro F1) and committed as JSON, so a
+  prediction is a dot product and can name the features that drove it.
+- Plan limit: before each turn the agent counts the replies in the current period.
+  When the plan runs out it stops answering and tells the owner once per period.
 - `http/server.ts`: Hono. Bearer auth on `/v1/*`, business id validated by regex,
   SSE with a 15 s keep-alive.
 
@@ -86,11 +103,12 @@ browser ──HTTPS──▶ apps/web (Astro SSR, Vercel)
 
 ## Decisions
 
-| Decision                        | Why                                                                                          |
-| ------------------------------- | -------------------------------------------------------------------------------------------- |
-| Baileys directly, no BuilderBot | The product should not depend on a wrapper's release pace                                    |
-| TypeScript daemon, not Rust     | Baileys is the most active WhatsApp Web client; one process already removes the per-bot cost |
-| Turso/libSQL                    | SQLite locally with zero setup, the same driver in production                                |
-| Own booking page, no Calendly   | Free, works inside the assistant's flow, no extra account for the shop                       |
-| Clerk                           | Free tier, Spanish UI, keyless local development                                             |
-| OpenRouter free models          | No cost to start; the fallback chain survives a model being rate limited                     |
+| Decision                        | Why                                                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Baileys directly, no BuilderBot | The product should not depend on a wrapper's release pace                                             |
+| TypeScript daemon, not Rust     | Baileys is the most active WhatsApp Web client; one process already removes the per-bot cost          |
+| Turso/libSQL                    | SQLite locally with zero setup, the same driver in production                                         |
+| Own booking page, no Calendly   | Free, works inside the assistant's flow, no extra account for the shop                                |
+| Clerk                           | Free tier, Spanish UI, keyless local development                                                      |
+| OpenRouter free models          | No cost to start; the fallback chain survives a model being rate limited                              |
+| Linear decision model, not LLM  | Runs in microseconds on every message, costs nothing, explains itself, cannot be talked into anything |

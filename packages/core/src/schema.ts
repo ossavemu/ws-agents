@@ -25,6 +25,10 @@ export const businesses = sqliteTable('businesses', {
   bookingEnabled: integer('booking_enabled', { mode: 'boolean' }).notNull().default(true),
   timezone: text('timezone').notNull().default('America/Bogota'),
   slotMinutes: integer('slot_minutes').notNull().default(30),
+  /** Subscription plan; see plans.ts. Assigned by an admin, `prueba` until then. */
+  plan: text('plan', { enum: ['prueba', 'profesional', 'empresarial'] })
+    .notNull()
+    .default('prueba'),
   createdAt: integer('created_at').notNull().default(now),
   updatedAt: integer('updated_at').notNull().default(now),
 })
@@ -63,6 +67,10 @@ export const contacts = sqliteTable(
     notes: text('notes').notNull().default(''),
     /** The assistant stays silent in this chat until this time (epoch ms). */
     botPausedUntil: integer('bot_paused_until'),
+    /** The decision model stopped answering this contact until this time (epoch ms). */
+    blockedUntil: integer('blocked_until'),
+    /** Why the decision model flagged the contact, in words for the owner. Empty: not flagged. */
+    flag: text('flag').notNull().default(''),
     lastMessageAt: integer('last_message_at'),
     createdAt: integer('created_at').notNull().default(now),
     updatedAt: integer('updated_at').notNull().default(now),
@@ -91,7 +99,11 @@ export const messages = sqliteTable(
     waId: text('wa_id'),
     createdAt: integer('created_at').notNull().default(now),
   },
-  (table) => [index('messages_contact_idx').on(table.contactId, table.createdAt)],
+  (table) => [
+    index('messages_contact_idx').on(table.contactId, table.createdAt),
+    // Monthly reply counts per plan.
+    index('messages_business_author_idx').on(table.businessId, table.author, table.createdAt),
+  ],
 )
 
 export const appointments = sqliteTable(

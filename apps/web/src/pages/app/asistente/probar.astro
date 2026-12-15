@@ -197,7 +197,8 @@ const suggestions = [
         body: JSON.stringify({ history: prior, text }),
       })
       const data = (await response.json().catch(() => ({}))) as { reply?: string; notes?: string[]; error?: string }
-      if (!response.ok || !data.reply) {
+      // An empty reply with notes is a decision to stay silent (for example, spam).
+      if (!response.ok || (!data.reply && !data.notes?.length)) {
         // Drop the unanswered message so a retry does not send it twice.
         history.pop()
         save()
@@ -206,9 +207,11 @@ const suggestions = [
         add('error', data.error ?? 'No pudimos contactar al asistente. Intenta de nuevo.')
         return
       }
-      add('assistant', data.reply)
+      if (data.reply) {
+        add('assistant', data.reply)
+        history.push({ author: 'assistant', body: data.reply })
+      }
       for (const note of data.notes ?? []) add('note', note)
-      history.push({ author: 'assistant', body: data.reply })
       save()
     } catch {
       history.pop()

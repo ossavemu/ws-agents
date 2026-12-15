@@ -30,6 +30,9 @@ if (Astro.request.method === 'POST') {
   }
   if (action === 'pause') {
     await db.update(contacts).set({ botPausedUntil: FOREVER, updatedAt: now }).where(owned)
+  } else if (action === 'unblock') {
+    await db.update(contacts).set({ blockedUntil: null, flag: '', updatedAt: now }).where(owned)
+    saved = 'Listo. El asistente vuelve a responderle.'
   } else if (action === 'resume') {
     await db.update(contacts).set({ botPausedUntil: null, updatedAt: now }).where(owned)
   } else {
@@ -47,6 +50,7 @@ thread.reverse()
 const displayName = contact.name || contact.pushName || (contact.phone ? `+${contact.phone}` : 'Cliente')
 const paused = contact.botPausedUntil !== null && contact.botPausedUntil > Date.now()
 const pausedForever = paused && (contact.botPausedUntil ?? 0) >= FOREVER
+const blocked = contact.blockedUntil !== null && contact.blockedUntil > Date.now()
 const authorLabel = { customer: displayName, assistant: business.assistantName, owner: 'Tú' } as const
 const time = (value: number) => new Intl.DateTimeFormat('es-CO', { timeZone: business.timezone, hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }).format(value)
 ---
@@ -54,6 +58,18 @@ const time = (value: number) => new Intl.DateTimeFormat('es-CO', { timeZone: bus
   subtitle={contact.phone ? `+${contact.phone}` : undefined}>
   <div class="stack">
     {saved && <p class="notice" data-tone="ok" role="status">{saved}</p>}
+
+    {(blocked || contact.flag) && (
+      <form method="post" class="notice" data-tone={blocked ? 'warn' : 'info'}>
+        <p>
+          <strong>{blocked ? `${business.assistantName} no le responde hasta el ${time(contact.blockedUntil!)}.` : 'Ojo con este cliente.'}</strong>
+          {' '}{contact.flag}
+        </p>
+        <button class="btn btn--tinted" type="submit" name="_action" value="unblock">
+          {blocked ? 'Quitar bloqueo' : 'Quitar aviso'}
+        </button>
+      </form>
+    )}
 
     <div class="list">
       <form method="post" class="switch-row">
