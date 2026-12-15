@@ -1,0 +1,97 @@
+---
+/**
+ * The onboarding coach: a chat bubble with a face, in the brand gradient. It stands for
+ * the assistant the owner is teaching. `data-mood` on any ancestor drives its animation:
+ * idle (bob and blink), think (head tilt) and cheer (jump).
+ */
+interface Props {
+  size?: number
+  class?: string
+}
+const { size = 72, class: className } = Astro.props
+const id = `bd${Math.random().toString(36).slice(2, 8)}`
+---
+<svg class:list={['buddy', className]} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+  <defs>
+    <linearGradient id={`${id}-body`} x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8f1cff" />
+      <stop offset="1" stop-color="#e17fd2" />
+    </linearGradient>
+  </defs>
+  <ellipse class="buddy-shadow" cx="52" cy="95" rx="26" ry="3.5" />
+  <g class="buddy-body">
+    <path
+      d="M50 10c22 0 38 14 38 33s-16 33-38 33c-5 0-9-1-13-2L20 84l4-15C16 63 12 54 12 43 12 24 28 10 50 10z"
+      fill={`url(#${id}-body)`}
+    />
+    <path d="M30 22c6-5 14-7 22-6" stroke="rgba(255,255,255,0.45)" stroke-width="5" stroke-linecap="round" fill="none" />
+    <g class="buddy-eyes">
+      <ellipse cx="38" cy="42" rx="7.5" ry="9" fill="#fff" />
+      <ellipse cx="62" cy="42" rx="7.5" ry="9" fill="#fff" />
+      <circle class="buddy-pupil" cx="40" cy="44" r="4" fill="#1a0b2e" />
+      <circle class="buddy-pupil" cx="64" cy="44" r="4" fill="#1a0b2e" />
+    </g>
+    <path class="buddy-mouth" d="M42 57q8 7 16 0" stroke="#1a0b2e" stroke-width="3.5" stroke-linecap="round" fill="none" />
+    <circle cx="28" cy="54" r="4" fill="#ff9ad6" opacity="0.7" />
+    <circle cx="72" cy="54" r="4" fill="#ff9ad6" opacity="0.7" />
+  </g>
+</svg>
+<style>
+  .buddy {
+    flex: none;
+    overflow: visible;
+  }
+  .buddy-shadow {
+    fill: var(--fill);
+  }
+  .buddy-body {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+  }
+  .buddy-eyes {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .buddy-body {
+      animation: buddy-bob 3.2s ease-in-out infinite;
+    }
+    .buddy-eyes {
+      animation: buddy-blink 4.5s infinite;
+    }
+    :global([data-mood='think']) .buddy-body {
+      animation: buddy-think 1.4s ease-in-out infinite;
+    }
+    :global([data-mood='cheer']) .buddy-body {
+      animation: buddy-cheer 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) 2;
+    }
+  }
+  @keyframes buddy-bob {
+    50% {
+      transform: translateY(-3px);
+    }
+  }
+  @keyframes buddy-blink {
+    0%,
+    92%,
+    100% {
+      transform: scaleY(1);
+    }
+    95% {
+      transform: scaleY(0.1);
+    }
+  }
+  @keyframes buddy-think {
+    50% {
+      transform: rotate(-6deg);
+    }
+  }
+  @keyframes buddy-cheer {
+    40% {
+      transform: translateY(-14px) scale(1.05, 0.95);
+    }
+    70% {
+      transform: translateY(0) scale(0.95, 1.05);
+    }
+  }
+</style>
