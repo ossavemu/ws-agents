@@ -57,6 +57,13 @@
       "when": 1797358406800,
       "tag": "0007_lively_miek",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797359445764,
+      "tag": "0008_groovy_slapstick",
+      "breakpoints": true
     }
   ]
 }

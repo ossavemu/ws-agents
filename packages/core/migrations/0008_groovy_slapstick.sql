@@ -1,0 +1,1 @@
+ALTER TABLE `contacts` ADD `follow_up_stage` integer DEFAULT 0 NOT NULL;

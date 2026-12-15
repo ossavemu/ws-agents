@@ -100,6 +100,49 @@ export function createChat(config: LlmConfig, fetchFn: FetchFn = fetch, now: () 
   }
 }
 
+/** Gemini's OpenAI-compatible endpoint, used when every OpenRouter model is down. */
+export const GEMINI_OPENAI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
+
+/**
+ * The customer chat with a second provider behind the first: free OpenRouter models are
+ * rate limited together (all of them answer 429 at once under load), and a customer left
+ * without an answer is a lost sale.
+ */
+export function withFallback(first: ChatFn, second: ChatFn | null): ChatFn {
+  if (!second) return first
+  return async (messages) => {
+    try {
+      return await first(messages)
+    } catch (error) {
+      if (!(error instanceof LlmError)) throw error
+      try {
+        return await second(messages)
+      } catch (fallbackError) {
+        const more = fallbackError instanceof LlmError ? fallbackError.attempts : [String(fallbackError)]
+        throw new LlmError(`No model answered (${[...error.attempts, ...more].join('; ')})`, [
+          ...error.attempts,
+          ...more,
+        ])
+      }
+    }
+  }
+}
+
+/** The assistant's chat: OpenRouter first, then Gemini when GOOGLE_API_KEY is set. */
+export function createAssistantChat(
+  llm: LlmConfig,
+  google: { apiKey: string; models: string[] },
+  fetchFn: FetchFn = fetch,
+): ChatFn {
+  const gemini = google.apiKey
+    ? createChat(
+        { baseUrl: GEMINI_OPENAI_URL, apiKey: google.apiKey, models: google.models, timeoutMs: llm.timeoutMs },
+        fetchFn,
+      )
+    : null
+  return withFallback(createChat(llm, fetchFn), gemini)
+}
+
 /** Some reasoning models leak `<think>` blocks into the answer. */
 export function stripThinking(text: string): string {
   return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()

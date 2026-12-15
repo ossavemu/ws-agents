@@ -28,6 +28,14 @@ import type { HistoryItem } from './agent/prompt.ts'
 import type { Activity } from './guard/features.ts'
 
 /** Everything the daemon reads or writes in Turso. */
+export type FollowUpCandidate = {
+  contact: Contact
+  lastAuthor: 'customer' | 'assistant' | 'owner'
+  lastBody: string
+  /** When the customer last wrote. */
+  customerAt: number
+}
+
 export class Store {
   readonly #db: Db
 
@@ -93,6 +101,7 @@ export class Store {
       blockedUntil: null,
       flag: '',
       lastMessageAt: now,
+      followUpStage: 0,
       createdAt: now,
       updatedAt: now,
     }
@@ -120,6 +129,64 @@ export class Store {
     waId: string | null
   }): Promise<void> {
     await this.#db.insert(messages).values({ id: newId(), createdAt: Date.now(), ...input })
+    if (input.author === 'customer') {
+      // The customer answered: follow-ups start over from the next silence.
+      await this.#db
+        .update(contacts)
+        .set({ followUpStage: 0 })
+        .where(and(eq(contacts.id, input.contactId), sql`${contacts.followUpStage} > 0`))
+    }
+  }
+
+  /**
+   * Chats that may need a follow-up: the customer wrote in the last day, fewer than two
+   * follow-ups went out, and the chat is not paused or blocked. Each comes with its last
+   * message and when the customer last wrote, for the agent to decide.
+   */
+  async followUpCandidates(businessId: string, now: number): Promise<FollowUpCandidate[]> {
+    const rows = await this.#db
+      .select()
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.businessId, businessId),
+          lt(contacts.followUpStage, 2),
+          sql`${contacts.jid} <> ''`,
+          gte(contacts.lastMessageAt, now - 24 * 60 * 60_000),
+          sql`(${contacts.botPausedUntil} is null or ${contacts.botPausedUntil} <= ${now})`,
+          sql`(${contacts.blockedUntil} is null or ${contacts.blockedUntil} <= ${now})`,
+        ),
+      )
+      .limit(100)
+    const out: FollowUpCandidate[] = []
+    for (const contact of rows) {
+      const [last] = await this.#db
+        .select({ author: messages.author, body: messages.body })
+        .from(messages)
+        .where(eq(messages.contactId, contact.id))
+        .orderBy(desc(messages.createdAt), sql`rowid desc`)
+        .limit(1)
+      const [customer] = await this.#db
+        .select({ at: messages.createdAt })
+        .from(messages)
+        .where(and(eq(messages.contactId, contact.id), eq(messages.author, 'customer')))
+        .orderBy(desc(messages.createdAt))
+        .limit(1)
+      if (last && customer) {
+        out.push({ contact, lastAuthor: last.author, lastBody: last.body, customerAt: customer.at })
+      }
+    }
+    return out
+  }
+
+  /** Move a chat to the next follow-up stage; false if another round already did. */
+  async claimFollowUp(contactId: string, from: number, to: number): Promise<boolean> {
+    const claimed = await this.#db
+      .update(contacts)
+      .set({ followUpStage: to })
+      .where(and(eq(contacts.id, contactId), eq(contacts.followUpStage, from)))
+      .returning({ id: contacts.id })
+    return claimed.length > 0
   }
 
   /** The last `limit` messages of a chat, oldest first. Insert order breaks ties within a millisecond. */

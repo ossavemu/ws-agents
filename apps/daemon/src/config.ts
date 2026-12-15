@@ -27,6 +27,8 @@ export type Config = {
   ownerPauseMinutes: number
   /** Appointment reminders to customers; REMINDERS=off turns them off. */
   reminders: boolean
+  /** Write again to customers who go quiet mid-sale (FOLLOW_UPS=off disables). */
+  followUps: boolean
   /** Reading an owner's price list (PDF, Excel, photo) through the same OpenRouter key. */
   catalog: { fileModels: string[]; dailyPerKey: number }
 }
@@ -116,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     historyLimit: intFrom(env.HISTORY_LIMIT, 16),
     ownerPauseMinutes: intFrom(env.OWNER_PAUSE_MINUTES, 12 * 60),
     reminders: (env.REMINDERS ?? '').trim().toLowerCase() !== 'off',
+    followUps: (env.FOLLOW_UPS ?? '').trim().toLowerCase() !== 'off',
     catalog: {
       fileModels: listFrom(env.CATALOG_MODELS, DEFAULT_CATALOG_MODELS),
       dailyPerKey: intFrom(env.CATALOG_DAILY_PER_OWNER, 10),

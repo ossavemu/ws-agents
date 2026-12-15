@@ -3,7 +3,7 @@ import { createDb, migrateDb } from '@ws-agents/core/db'
 import { loadRootEnv } from '@ws-agents/core/env'
 import pino from 'pino'
 import { createCatalogReader } from './agent/catalog.ts'
-import { createChat } from './agent/llm.ts'
+import { createAssistantChat } from './agent/llm.ts'
 import { createMediaReader } from './agent/media.ts'
 import { loadConfig } from './config.ts'
 import { createApp } from './http/server.ts'
@@ -28,7 +28,7 @@ logger.info(
 
 const manager = new SessionManager({
   store: new Store(db),
-  chat: createChat(config.llm),
+  chat: createAssistantChat(config.llm, { apiKey: config.media.googleApiKey, models: config.media.googleModels }),
   media: createMediaReader(config.media, logger.child({ module: 'media' })),
   sessionsDir: config.sessionsDir,
   logger,
@@ -58,23 +58,30 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 const resumed = await manager.resume()
 logger.info({ resumed }, 'sessions resumed')
 
-// Appointment reminders: once a minute, never two rounds at the same time.
+// Appointment reminders and follow-ups: once a minute, never two rounds at the same time.
 let reminding = false
-const reminders = config.reminders
-  ? setInterval(() => {
-      if (reminding) {
-        return
-      }
-      reminding = true
-      void manager
-        .remindDue()
-        .catch((error: unknown) => logger.error({ err: error }, 'reminder round failed'))
-        .finally(() => {
+const reminders =
+  config.reminders || config.followUps
+    ? setInterval(() => {
+        if (reminding) {
+          return
+        }
+        reminding = true
+        void (async () => {
+          if (config.reminders) {
+            await manager.remindDue().catch((error: unknown) => logger.error({ err: error }, 'reminder round failed'))
+          }
+          if (config.followUps) {
+            await manager
+              .followUpDue()
+              .catch((error: unknown) => logger.error({ err: error }, 'follow-up round failed'))
+          }
+        })().finally(() => {
           reminding = false
         })
-    }, 60_000)
-  : undefined
-logger.info({ reminders: config.reminders }, 'appointment reminders')
+      }, 60_000)
+    : undefined
+logger.info({ reminders: config.reminders, followUps: config.followUps }, 'appointment reminders and follow-ups')
 
 let stopping = false
 async function shutdown(signal: string): Promise<void> {

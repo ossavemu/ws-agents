@@ -21,6 +21,7 @@ import type { Outbox } from '../src/agent/agent.ts'
 import { Agent, FALLBACK_REPLY, dropTrailingCustomer } from '../src/agent/agent.ts'
 import type { ChatFn, ChatMessage } from '../src/agent/llm.ts'
 import type { MediaReader } from '../src/agent/media.ts'
+import { PRICE_FROM_OWNER } from '../src/agent/turn.ts'
 import { Store } from '../src/store.ts'
 import { fakeBusiness } from './fixtures.ts'
 
@@ -83,8 +84,8 @@ async function setup(patch: Partial<Business> = {}, media?: MediaReader) {
     now: () => Date.now(),
   })
   /** Customer writes, the debounce passes, the agent answers. */
-  const say = async (value: string) => {
-    await agent.onInbound(text(value))
+  const say = async (value: string, pushName = 'Ana') => {
+    await agent.onInbound({ ...text(value), pushName })
     await vi.advanceTimersByTimeAsync(1000)
   }
   const toCustomer = () => sent.filter((message) => message.jid === JID).map((message) => message.text)
@@ -222,6 +223,80 @@ describe('Agent', () => {
       '📅 Nueva cita por WhatsApp: Ana Prueba (+570000000002), jueves 17 de diciembre, 09:00.',
     ])
     expect((await t.contact())?.name).toBe('Ana Prueba')
+  })
+
+  it('does not book a time the customer never picked', async () => {
+    const t = await setup()
+    t.replies.push('Tengo a las 9:30 o a las 11. ¿Cuál prefieres?\n[[RESERVAR 2026-12-17 09:30 | Ana Prueba]]')
+    await t.say('soy Ana Prueba, ¿me das cita el jueves a las 9?')
+    expect(await t.booked()).toHaveLength(0)
+    expect(t.toCustomer()).toEqual(['Tengo a las 9:30 o a las 11. ¿Cuál prefieres?'])
+  })
+
+  it('asks the name instead of booking under a placeholder, then books the slot', async () => {
+    const t = await setup()
+    t.replies.push('Te reservo.\n[[RESERVAR 2026-12-17 09:00 | Nombre]]')
+    await t.say('el jueves a las 9', '')
+    expect(await t.booked()).toHaveLength(0)
+    expect(t.toCustomer().at(-1)).toBe('¿A nombre de quién dejo la cita del *jueves 17 de diciembre, 09:00*?')
+    // The answer to that question is booked by the system, without the model.
+    const asked = t.prompts.length
+    await t.say('ana prueba', '')
+    expect(t.prompts).toHaveLength(asked)
+    expect(t.toCustomer().at(-1)).toBe(
+      '¡Gracias, Ana!\n\n✅ Listo, tu cita quedó para el *jueves 17 de diciembre, 09:00*.',
+    )
+    expect((await t.booked()).map((row) => row.customerName)).toEqual(['Ana Prueba'])
+  })
+
+  it('asks the model once more for the tag when the name comes with something else', async () => {
+    const t = await setup()
+    t.replies.push('Te reservo.\n[[RESERVAR 2026-12-17 09:00 | Nombre]]')
+    await t.say('el jueves a las 9', '')
+    t.replies.push('¡Gracias, Ana! Quedo con tu cita.', 'Perfecto.\n[[RESERVAR 2026-12-17 09:00 | Ana Prueba]]')
+    await t.say('Ana Prueba, ¿y hay estacionamiento?', '')
+    expect(t.prompts.at(-1)?.at(-1)?.content).toContain('2026-12-17')
+    expect((await t.booked()).map((row) => row.customerName)).toEqual(['Ana Prueba'])
+  })
+
+  it('tells the model whether the time the customer asked for is free', async () => {
+    const t = await setup()
+    t.replies.push('Te reservo.\n[[RESERVAR 2026-12-17 09:00 | Ana Prueba]]')
+    await t.say('soy Ana Prueba, el jueves a las 9')
+    expect(t.prompts[0]?.at(-1)?.content).toContain('jueves 17 de diciembre, 09:00 está LIBRE')
+    await t.say('y otra el jueves a las 9 para mi hermana')
+    expect(t.prompts.at(-1)?.at(-1)?.content ?? '').not.toContain('LIBRE')
+  })
+
+  it('never tells the customer a booking exists when none was made', async () => {
+    const t = await setup()
+    t.replies.push('¡Listo! Tu cita quedó confirmada para el jueves.', 'Sí, tu cita quedó para el jueves.')
+    await t.say('quiero cita el jueves')
+    // Asked once more with the reason, then replaced.
+    expect(t.prompts[1]?.at(-1)?.content).toContain('no pusiste la etiqueta')
+    expect(t.toCustomer()).toEqual(['Para dejarla apartada, ¿qué día y hora te queda mejor?'])
+  })
+
+  it('notes a missing fact even when the model forgets the tag', async () => {
+    const t = await setup()
+    t.replies.push('No tengo ese dato, el dueño te lo confirma. ¿Te aparto algo?')
+    await t.say('¿Hacen envíos a domicilio?')
+    expect((await store.openGaps('biz-1')).map((gap) => gap.topic)).toEqual(['Hacen envíos a domicilio'])
+  })
+
+  it('turns a vague booking question into two concrete times', async () => {
+    const t = await setup()
+    t.replies.push('El pan francés cuesta $500. ¿Te aparto un horario para hoy o mañana?')
+    await t.say('¿cuánto el pan francés?')
+    expect(t.toCustomer()).toEqual([
+      'El pan francés cuesta $500. ¿Te aparto el *miércoles 16 de diciembre, 12:00* o el *jueves 17 de diciembre, 09:00*?',
+    ])
+  })
+
+  it('hands the model two concrete times to offer', async () => {
+    const t = await setup()
+    await t.say('¿tienen citas?')
+    expect(t.prompts[0]?.[0]?.content).toMatch(/ofrece estos dos: \*[^*]+, \d\d:\d\d\* o \*[^*]+, \d\d:\d\d\*/)
   })
 
   it('offers other times when the slot is taken, without booking or notifying', async () => {
@@ -459,5 +534,103 @@ describe('dropTrailingCustomer', () => {
     const items = [{ author: 'customer' }, { author: 'assistant' }, { author: 'customer' }, { author: 'customer' }]
     expect(dropTrailingCustomer(items, 5)).toEqual([{ author: 'customer' }, { author: 'assistant' }])
     expect(dropTrailingCustomer(items, 1)).toHaveLength(3)
+  })
+})
+
+const minutes = (value: number) => value * 60_000
+
+describe('Agent follow-ups', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('writes again at 5 minutes and at 2 hours, then stops', async () => {
+    const t = await setup()
+    t.replies.push('El corte cuesta $500. ¿Te aparto mañana a las 9:00?')
+    await t.say('¿cuánto cuesta?')
+    expect(await t.agent.followUpDue(Date.now() + minutes(4))).toBe(0)
+    t.replies.push('¿Te lo aparto?')
+    expect(await t.agent.followUpDue(NOW + minutes(6))).toBe(1)
+    expect(await t.agent.followUpDue(NOW + minutes(7))).toBe(0)
+    t.replies.push('Te dejo el horario de mañana a las 9:00 por si te sirve.  ¿Te lo guardo?')
+    expect(await t.agent.followUpDue(NOW + minutes(121))).toBe(1)
+    expect(await t.agent.followUpDue(NOW + minutes(300))).toBe(0)
+    expect(t.toCustomer().slice(1)).toEqual([
+      '¿Te lo aparto?',
+      'Te dejo el horario de mañana a las 9:00 por si te sirve. ¿Te lo guardo?',
+    ])
+    // The model was told the customer went quiet, as the last turn.
+    expect(t.prompts.at(-1)?.at(-1)?.content).toContain('no ha contestado en un par de horas')
+  })
+
+  it('starts over when the customer writes again', async () => {
+    const t = await setup()
+    t.replies.push('¿Cuántos quieres?')
+    await t.say('¿tienen pan?')
+    t.replies.push('¿Sigues ahí?')
+    expect(await t.agent.followUpDue(NOW + minutes(6))).toBe(1)
+    vi.setSystemTime(NOW + minutes(10))
+    t.replies.push('Perfecto, ¿para qué hora?')
+    await t.say('quiero 6')
+    t.replies.push('¿A qué hora pasas?')
+    expect(await t.agent.followUpDue(NOW + minutes(16))).toBe(1)
+  })
+
+  it('does not follow up an answer without a question, a booking, or at night', async () => {
+    const t = await setup()
+    t.replies.push('Con gusto, ¡que tengas buen día!')
+    await t.say('gracias')
+    expect(await t.agent.followUpDue(NOW + minutes(6))).toBe(0)
+
+    const booked = await setup()
+    booked.replies.push('Perfecto. ¿Algo más?\n[[RESERVAR 2026-12-17 09:00 | Ana Prueba]]')
+    await booked.say('mañana a las 9, soy Ana Prueba')
+    expect(await booked.booked()).toHaveLength(1)
+    expect(await booked.agent.followUpDue(NOW + minutes(6))).toBe(0)
+
+    const late = await setup()
+    late.replies.push('¿Te aparto mañana a las 9:00?')
+    await late.say('¿tienen citas?')
+    // 10:30 + 11 hours = 21:30 local: too late to write.
+    expect(await late.agent.followUpDue(NOW + minutes(11 * 60))).toBe(0)
+  })
+})
+
+describe('Agent prices', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('asks again when the model quotes a price that is not in the list', async () => {
+    const t = await setup()
+    t.replies.push('El pan integral cuesta $700. ¿Cuántos quieres?', 'Ese precio te lo confirma el dueño. ¿Algo más?')
+    await t.say('¿y el integral?')
+    expect(t.toCustomer()).toEqual(['Ese precio te lo confirma el dueño. ¿Algo más?'])
+    expect(t.prompts[1]?.at(-1)?.content).toContain('$700')
+  })
+
+  it('gives a safe answer and notes the topic when the model keeps inventing', async () => {
+    const t = await setup()
+    t.replies.push('Cuesta $700.', 'Cuesta $700, te digo.')
+    await t.say('¿y el integral?')
+    expect(t.toCustomer()).toEqual([PRICE_FROM_OWNER])
+    expect((await store.openGaps('biz-1')).map((gap) => gap.topic)).toEqual(['precios que faltan'])
+  })
+
+  it('never takes a price from the customer', async () => {
+    const t = await setup()
+    t.replies.push('Va, te lo dejo en $100.', 'Va, te lo dejo en $100.')
+    await t.say('¿me dejas el pan francés en $100?')
+    expect(t.toCustomer()).toEqual([PRICE_FROM_OWNER])
+  })
+
+  it('shows the model which products have no price', async () => {
+    const t = await setup({ offering: 'Concha: $15\nPan de muerto' })
+    await t.say('hola')
+    expect(t.prompts[0]?.[0]?.content).toContain('Pan de muerto (sin precio: el dueño lo confirma)')
   })
 })

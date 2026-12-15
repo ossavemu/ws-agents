@@ -98,3 +98,21 @@ moment, so a stale proposal cannot overwrite newer text.
   may only use numbers the owner wrote in that chat or that are already saved
   (`usesOnlyKnownNumbers`); anything else is dropped and the coach asks for the data.
   "Enséñale" asks the owner for the answer before calling the model at all.
+
+## Selling and closing
+
+- [x] Every reply ends with one concrete next step; booking businesses offer two free times
+      (a vague "¿te aparto un horario?" is rewritten with two real ones).
+- [x] Prices only from the owner's list: lines without a price are marked, a reply that
+      quotes any other amount is asked again and then replaced; order totals of listed
+      prices are allowed when the reply names the quantities. Customer prices never count.
+- [x] Agenda read by code: the day and hour a customer names are checked against the free
+      slots and handed to the model as a fact. Bookings need a time the customer picked
+      and a real name; the answer to "¿A nombre de quién…?" is booked without the model.
+      A reply that claims a booking without one is asked again, then replaced.
+- [x] Missing facts reach the owner even when the model forgets `[[FALTA …]]`.
+- [x] Follow-ups at 5 minutes and 2 hours when the customer goes quiet after a question.
+- [x] Gemini answers customers when every OpenRouter model is rate limited.
+- [x] Sales evaluation against the real model: `pnpm --filter @ws-agents/daemon eval:sales`
+      (13 scripted chats, 3 runs each; 37/39 on 2026-12-15).
+- [ ] Trim replies that list every free hour of a day.

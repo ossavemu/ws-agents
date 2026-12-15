@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { LlmError, createChat, stripThinking } from '../src/agent/llm.ts'
+import type { ChatFn } from '../src/agent/llm.ts'
+import { LlmError, createChat, stripThinking, withFallback } from '../src/agent/llm.ts'
 
 const config = { baseUrl: 'https://llm.test/v1', apiKey: 'k', models: ['a:free', 'b:free', 'c:free'], timeoutMs: 1000 }
 
@@ -92,5 +93,29 @@ describe('createChat', () => {
 
   it('removes leaked reasoning', () => {
     expect(stripThinking('<think>plan</think> Hola')).toBe('Hola')
+  })
+})
+
+const answer =
+  (model: string): ChatFn =>
+  async () => ({ text: 'hola', model })
+const down: ChatFn = async () => {
+  throw new LlmError('No model answered (a: HTTP 429)', ['a: HTTP 429'])
+}
+
+describe('withFallback', () => {
+  it('answers with the second provider when every model of the first is down', async () => {
+    await expect(withFallback(down, answer('gemini'))([])).resolves.toEqual({ text: 'hola', model: 'gemini' })
+  })
+
+  it('keeps the first provider when it answers, and fails with every attempt listed', async () => {
+    await expect(withFallback(answer('openrouter'), answer('gemini'))([])).resolves.toMatchObject({
+      model: 'openrouter',
+    })
+    await expect(withFallback(down, down)([])).rejects.toMatchObject({ attempts: ['a: HTTP 429', 'a: HTTP 429'] })
+  })
+
+  it('is the first provider alone without a second one', () => {
+    expect(withFallback(down, null)).toBe(down)
   })
 })

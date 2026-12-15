@@ -139,6 +139,11 @@ export const contacts = sqliteTable(
     /** Why the decision model flagged the contact, in words for the owner. Empty: not flagged. */
     flag: text('flag').notNull().default(''),
     lastMessageAt: integer('last_message_at'),
+    /**
+     * Follow-ups sent since the customer last wrote: 0 none, 1 after 5 minutes, 2 after 2
+     * hours. Back to 0 when the customer writes again.
+     */
+    followUpStage: integer('follow_up_stage').notNull().default(0),
     createdAt: integer('created_at').notNull().default(now),
     updatedAt: integer('updated_at').notNull().default(now),
   },

@@ -12,7 +12,8 @@
     "./appointments": "./src/appointments.ts",
     "./access": "./src/access.ts",
     "./reminders": "./src/reminders.ts",
-    "./coach": "./src/coach.ts"
+    "./coach": "./src/coach.ts",
+    "./offering": "./src/offering.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

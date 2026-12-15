@@ -218,6 +218,21 @@ export class SessionManager {
     return sent
   }
 
+  /** Send the follow-ups that are due, through the sessions that are open. */
+  async followUpDue(now = Date.now()): Promise<number> {
+    let sent = 0
+    for (const [businessId, session] of this.#sessions) {
+      const agent = this.#agents.get(businessId)
+      if (session.state.status !== 'open' || !agent) {
+        continue
+      }
+      sent += await agent
+        .followUpDue(now)
+        .catch((error: unknown) => (this.#logger.error({ err: error, businessId }, 'follow-ups failed'), 0))
+    }
+    return sent
+  }
+
   #get(businessId: string): WaSession {
     const existing = this.#sessions.get(businessId)
     if (existing) {

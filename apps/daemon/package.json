@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "keys:check": "node scripts/check-keys.ts",
-    "guard:train": "node scripts/train-guard.ts"
+    "guard:train": "node scripts/train-guard.ts",
+    "eval:sales": "node scripts/eval-sales.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.12",

@@ -8,11 +8,15 @@ import type { Logger } from 'pino'
 import { decide } from '../guard/guard.ts'
 import type { Store } from '../store.ts'
 import { ChatDebouncer } from './debounce.ts'
+import type { FollowUpStage } from './followup.ts'
+import { followUpDue, followUpFallback, followUpInstruction } from './followup.ts'
 import type { ChatFn } from './llm.ts'
 import type { MediaReader } from './media.ts'
 import type { Inbound } from './text.ts'
+import { toWhatsApp } from './text.ts'
+import { buildMessages } from './prompt.ts'
 import type { Effects } from './turn.ts'
-import { runTurn } from './turn.ts'
+import { AGENDA_DAYS, runTurn, withoutInventedPrices } from './turn.ts'
 
 /** The WhatsApp side the agent talks through; the session implements it. */
 export type Outbox = {
@@ -37,6 +41,8 @@ export type AgentStore = Pick<
   | 'claimReminder'
   | 'nameContact'
   | 'recordGap'
+  | 'followUpCandidates'
+  | 'claimFollowUp'
   | 'activity'
   | 'cancellations'
   | 'franchise'
@@ -312,6 +318,77 @@ export class Agent {
       this.#logger.info({ businessId: business.id, sent }, 'appointment reminders sent')
     }
     return sent
+  }
+
+  /**
+   * Write again to customers who went quiet after the assistant asked for the next step:
+   * at 5 minutes and at 2 hours. Each follow-up is claimed before it goes out, so it is sent
+   * at most once. Returns how many were sent.
+   */
+  async followUpDue(now: number): Promise<number> {
+    const business = await this.#store.business(this.#businessId)
+    if (!business || !business.botEnabled) {
+      return 0
+    }
+    const franchise = business.franchiseId ? await this.#store.franchise(business.franchiseId) : null
+    if (!accessOf(business, franchise, now).canReply) {
+      return 0
+    }
+    let sent = 0
+    for (const candidate of await this.#store.followUpCandidates(business.id, now)) {
+      const { contact } = candidate
+      const stage = followUpDue({
+        stage: contact.followUpStage,
+        lastAuthor: candidate.lastAuthor,
+        lastBody: candidate.lastBody,
+        customerAt: candidate.customerAt,
+        now,
+        timeZone: business.timezone,
+      })
+      if (!stage || contact.phone === business.ownerPhone) {
+        continue
+      }
+      // Booked during this chat: that is the close, nothing to follow up.
+      const bookings = await this.#store.upcomingFor(business.id, contact, now)
+      if (bookings.some((item) => item.createdAt >= candidate.customerAt - 60 * 60_000)) {
+        continue
+      }
+      if (!(await this.#store.claimFollowUp(contact.id, contact.followUpStage, stage))) {
+        continue
+      }
+      if (sent > 0 && this.#options.reminderGapMs) {
+        await new Promise((resolve) => setTimeout(resolve, this.#options.reminderGapMs))
+      }
+      try {
+        await this.#deliver(contact.jid, contact.id, await this.#followUpText(business, contact, stage, now))
+        sent += 1
+      } catch (error) {
+        this.#logger.warn({ businessId: business.id, err: error }, 'could not send a follow-up')
+      }
+    }
+    if (sent > 0) {
+      this.#logger.info({ businessId: business.id, sent }, 'follow-ups sent')
+    }
+    return sent
+  }
+
+  async #followUpText(business: Business, contact: Contact, stage: FollowUpStage, now: number): Promise<string> {
+    try {
+      const messages = buildMessages({
+        business,
+        customerName: contact.name || contact.pushName,
+        history: await this.#store.history(contact.id, this.#options.historyLimit),
+        incoming: followUpInstruction(stage),
+        now,
+        bookingUrl: business.bookingEnabled ? `${this.#options.publicAppUrl}/r/${business.slug}` : null,
+        upcoming: business.bookingEnabled ? await this.#store.freeSlots(business, now, AGENDA_DAYS) : [],
+      })
+      const { parsed } = await withoutInventedPrices(this.#chat, messages)
+      const text = toWhatsApp(parsed.text)
+      return parsed.actions.length === 0 && text ? text : followUpFallback(stage)
+    } catch {
+      return followUpFallback(stage)
+    }
   }
 
   async #deliver(jid: string, contactId: string, text: string): Promise<void> {
