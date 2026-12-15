@@ -21,10 +21,13 @@ const config = {
   fileModels: ['vision/a:free', 'vision/b:free'],
   timeoutMs: 1000,
   dailyPerKey: 2,
+  google: { apiKey: '', models: [] },
 }
 const ok = (content: string, finish = 'stop') =>
   new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: finish }] }), { status: 200 })
 const silent = pino({ level: 'silent' })
+const gemini = (text: string, finishReason = 'STOP') =>
+  new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason }] }), { status: 200 })
 
 describe('reading a price list without a model', () => {
   it('knows the file types it can read', () => {
@@ -188,5 +191,58 @@ describe('createCatalogReader with OpenRouter', () => {
     ).rejects.toMatchObject({
       code: 'llm_unavailable',
     })
+  })
+})
+
+describe('createCatalogReader falling back to Google', () => {
+  const withGoogle = { ...config, google: { apiKey: 'google-key', models: ['gemini-a', 'gemini-b'] } }
+  const pdf = { fileName: 'lista.pdf', mimetype: 'application/pdf', data: Buffer.from('%PDF synthetic') }
+
+  it('sends the PDF inline to Gemini when every OpenRouter model is down', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).includes('openrouter')) return new Response('x', { status: 503 })
+      if (String(url).includes('gemini-a')) return new Response('busy', { status: 429 })
+      return gemini('Pan | $3.000 | bolsa', 'MAX_TOKENS')
+    })
+    const read = createCatalogReader(withGoogle, silent, fetchFn)
+    const result = await read('user_1', pdf)
+    const urls = fetchFn.mock.calls.map(([url]) => String(url))
+    expect(urls.filter((url) => url.includes('openrouter'))).toHaveLength(2)
+    expect(urls.at(-1)).toContain('/models/gemini-b:generateContent')
+    const init = fetchFn.mock.calls.at(-1)?.[1]
+    expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('google-key')
+    const body = JSON.parse(String(init?.body)) as {
+      contents: { parts: ({ text: string } | { inline_data: { mime_type: string; data: string } })[] }[]
+    }
+    expect(body.contents[0]?.parts[1]).toEqual({
+      inline_data: { mime_type: 'application/pdf', data: pdf.data.toString('base64') },
+    })
+    expect(result).toEqual({
+      method: 'ai',
+      truncated: true,
+      items: [{ name: 'Pan', price: '$3.000', detail: 'bolsa', check: 'ok' }],
+    })
+  })
+
+  it('goes straight to Gemini without an OpenRouter key, and checks table prices the same way', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () => gemini('Pan | 3000 |\nTorta | 99999 |'))
+    const read = createCatalogReader({ ...withGoogle, apiKey: '' }, silent, fetchFn)
+    const result = await read('user_1', {
+      fileName: 'p.csv',
+      mimetype: 'text/csv',
+      data: Buffer.from('Pan,3000\nTorta,25000\n'),
+    })
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(String(fetchFn.mock.calls[0]?.[0])).toContain('generativelanguage.googleapis.com')
+    expect(result.items.map((item) => item.check)).toEqual(['ok', 'check'])
+  })
+
+  it('also covers a rejected OpenRouter key, and fails clearly when Google fails too', async () => {
+    const fetchFn = vi.fn<typeof fetch>(
+      async (url) => new Response('x', { status: String(url).includes('openrouter') ? 401 : 503 }),
+    )
+    const read = createCatalogReader(withGoogle, silent, fetchFn)
+    await expect(read('user_1', pdf)).rejects.toMatchObject({ code: 'llm_unavailable' })
+    expect(fetchFn.mock.calls.map(([url]) => String(url).includes('openrouter'))).toEqual([true, false, false])
   })
 })

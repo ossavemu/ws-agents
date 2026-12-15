@@ -42,7 +42,14 @@ const manager = new SessionManager({
 })
 
 const startedAt = Date.now()
-const catalog = createCatalogReader({ ...config.llm, ...config.catalog }, logger.child({ module: 'catalog' }))
+const catalog = createCatalogReader(
+  {
+    ...config.llm,
+    ...config.catalog,
+    google: { apiKey: config.media.googleApiKey, models: config.media.googleModels },
+  },
+  logger.child({ module: 'catalog' }),
+)
 const app = createApp({ manager, secret: config.secret, logger, startedAt, catalog })
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   logger.info({ port: info.port, host: config.host }, 'daemon listening')

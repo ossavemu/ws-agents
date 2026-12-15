@@ -133,14 +133,21 @@ export async function transcribe(
   return data.results?.channels?.[0]?.alternatives?.[0]?.transcript?.trim() ?? ''
 }
 
-/** Gemini reads an image or document inline and answers the prompt, falling through busy models. */
-export async function describe(
+/** One part of a Gemini request: text, or a file sent inline. */
+export type GeminiPart = { text: string } | { inline_data: { mime_type: string; data: string } }
+
+export type GeminiAnswer = { text: string; model: string; truncated: boolean }
+
+/**
+ * Asks Gemini, falling through busy, missing or slow models in order. A rejected key
+ * (HTTP 400/401/403) stops at once: no other model would accept it either.
+ */
+export async function geminiGenerate(
   config: Pick<MediaConfig, 'googleApiKey' | 'googleModels' | 'timeoutMs'>,
   fetchFn: FetchFn,
-  data: Buffer,
-  mimetype: string,
-  prompt: string,
-): Promise<string> {
+  parts: GeminiPart[],
+  options: { temperature: number; maxOutputTokens: number },
+): Promise<GeminiAnswer> {
   const failures: string[] = []
   for (const model of config.googleModels) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
@@ -148,15 +155,7 @@ export async function describe(
       const response = await fetchFn(url, {
         method: 'POST',
         headers: { 'x-goog-api-key': config.googleApiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ inline_data: { mime_type: mimetype, data: data.toString('base64') } }, { text: prompt }],
-            },
-          ],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 1_024 },
-        }),
+        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: options }),
         signal: AbortSignal.timeout(config.timeoutMs),
       })
       if (response.status === 400 || response.status === 401 || response.status === 403) {
@@ -166,13 +165,16 @@ export async function describe(
         failures.push(`${model}: HTTP ${response.status}`)
         continue
       }
-      const body = (await response.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
-      const text = (body.candidates?.[0]?.content?.parts ?? [])
+      const body = (await response.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]
+      }
+      const candidate = body.candidates?.[0]
+      const text = (candidate?.content?.parts ?? [])
         .map((part) => part.text ?? '')
         .join('')
         .trim()
       if (text) {
-        return text
+        return { text, model, truncated: candidate?.finishReason === 'MAX_TOKENS' }
       }
       failures.push(`${model}: empty answer`)
     } catch (error) {
@@ -183,4 +185,21 @@ export async function describe(
     }
   }
   throw new Error(`No Gemini model answered (${failures.join('; ')})`)
+}
+
+/** Gemini reads an image or document inline and answers the prompt, falling through busy models. */
+export async function describe(
+  config: Pick<MediaConfig, 'googleApiKey' | 'googleModels' | 'timeoutMs'>,
+  fetchFn: FetchFn,
+  data: Buffer,
+  mimetype: string,
+  prompt: string,
+): Promise<string> {
+  const answer = await geminiGenerate(
+    config,
+    fetchFn,
+    [{ inline_data: { mime_type: mimetype, data: data.toString('base64') } }, { text: prompt }],
+    { temperature: 0.2, maxOutputTokens: 1_024 },
+  )
+  return answer.text
 }

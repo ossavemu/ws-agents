@@ -1,6 +1,7 @@
 import readXlsxFile from 'read-excel-file/node'
 import type { Logger } from 'pino'
 import type { LlmConfig } from '../config.ts'
+import { geminiGenerate, type GeminiPart } from './media.ts'
 
 /** One product or service as read from the owner's file. The owner reviews every one. */
 export type CatalogItem = {
@@ -72,13 +73,31 @@ type Part =
 
 const REST_MS = 2 * 60_000
 
+export type CatalogConfig = LlmConfig & {
+  fileModels: string[]
+  dailyPerKey: number
+  /** Gemini, used when no OpenRouter model answers. Empty key: no fallback. */
+  google: { apiKey: string; models: string[] }
+}
+
+/** Gemini reads the PDF or photo inline, so the OpenRouter parts map one to one. */
+function geminiParts(parts: Part[]): GeminiPart[] {
+  return parts.map((part) => {
+    if (part.type === 'text') return { text: part.text }
+    const url = part.type === 'file' ? part.file.file_data : part.image_url.url
+    const [, mimetype = 'application/octet-stream', data = ''] = /^data:([^;]+);base64,(.*)$/s.exec(url) ?? []
+    return { inline_data: { mime_type: mimetype, data } }
+  })
+}
+
 /**
  * Reads an owner's price list with OpenRouter. Spreadsheets with recognizable columns are
  * read without any model; anything else goes to the configured models, falling through on
- * rate limits. PDFs use OpenRouter's free `cloudflare-ai` parser.
+ * rate limits. PDFs use OpenRouter's free `cloudflare-ai` parser. When no OpenRouter model
+ * answers (busy, down, out of free quota or no key), Gemini reads the same request.
  */
 export function createCatalogReader(
-  config: LlmConfig & { fileModels: string[]; dailyPerKey: number },
+  config: CatalogConfig,
   logger: Logger,
   fetchFn: typeof fetch = fetch,
   now: () => number = Date.now,
@@ -86,7 +105,34 @@ export function createCatalogReader(
   const used = new Map<string, number>()
   const resting = new Map<string, number>()
 
+  const askGoogle = async (parts: Part[], reason: string) => {
+    if (!config.google.apiKey) throw new CatalogError('llm_unavailable', reason)
+    try {
+      const answer = await geminiGenerate(
+        { googleApiKey: config.google.apiKey, googleModels: config.google.models, timeoutMs: 120_000 },
+        fetchFn,
+        geminiParts(parts),
+        { temperature: 0, maxOutputTokens: 16_000 },
+      )
+      logger.info({ model: answer.model }, 'catalog read by the Google fallback')
+      return answer
+    } catch (error) {
+      logger.warn({ error: error instanceof Error ? error.message : 'error' }, 'Google fallback failed too')
+      throw new CatalogError('llm_unavailable', reason)
+    }
+  }
+
   const ask = async (parts: Part[], models: string[], plugins: unknown[] | undefined) => {
+    try {
+      return await askOpenRouter(parts, models, plugins)
+    } catch (error) {
+      if (!(error instanceof CatalogError) || error.code !== 'llm_unavailable') throw error
+      return askGoogle(parts, error.message)
+    }
+  }
+
+  const askOpenRouter = async (parts: Part[], models: string[], plugins: unknown[] | undefined) => {
+    if (!config.apiKey) throw new CatalogError('llm_unavailable', 'no OpenRouter key')
     const attempts: string[] = []
     const ready = models.filter((model) => (resting.get(model) ?? 0) <= now())
     for (const model of [...ready, ...models.filter((name) => !ready.includes(name))]) {

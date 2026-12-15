@@ -61,6 +61,10 @@ photo, up to about 500 products. `apps/daemon/src/agent/catalog.ts` reads it:
 - **Everything else** goes to OpenRouter's free models, as `nombre | precio | detalle`
   lines. PDFs use OpenRouter's free `cloudflare-ai` parser; photos go to a vision model. A
   price whose digits are not in the file text is flagged `check`.
+- **When OpenRouter does not answer** (every model busy or down, free quota spent, key
+  rejected or missing), the same request goes to Gemini with `GOOGLE_API_KEY`, the PDF or
+  photo sent inline, through `GOOGLE_MODELS` in order. Checked on 2026-12-15: Gemini
+  flash-lite read the 6-item synthetic PDF with the priceless item left empty.
 
 Nothing from a file is saved until the owner reviews it (human in the loop): every product
 is editable and can be left out, products without a price are marked, and a flagged price
