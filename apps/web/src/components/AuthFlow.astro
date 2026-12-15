@@ -1,0 +1,518 @@
+---
+/**
+ * Sign-in and sign-up drawn by the app, on top of Clerk's JavaScript API (no Clerk UI).
+ * One flow serves both: the email decides. A known email gets a code to sign in; a new one
+ * gets a code to create the account. Google goes through Clerk's redirect and comes back to
+ * /sign-in/sso-callback.
+ */
+import Logo from './Logo.astro'
+
+interface Props {
+  mode: 'sign-in' | 'sign-up' | 'callback'
+}
+const { mode } = Astro.props
+const title = mode === 'sign-up' ? 'Crea tu cuenta' : 'Entra a Clientfy'
+---
+<main class="auth" data-mode={mode}>
+  <a class="auth-brand" href="/" aria-label="Clientfy, inicio"><Logo size={56} /></a>
+
+  <section class="auth-card" aria-live="polite">
+    {
+      mode === 'callback' ? (
+        <div class="auth-step" data-step="callback">
+          <span class="auth-spinner" aria-hidden="true" />
+          <h1 class="t-title-2">Entrando…</h1>
+          <p class="t-subhead t-secondary">Un momento, estamos terminando con Google.</p>
+        </div>
+      ) : (
+        <>
+          <div class="auth-step" data-step="start">
+            <header class="auth-head">
+              <h1 class="t-title-1">{title}</h1>
+              <p class="t-subhead t-secondary">Tu asistente de WhatsApp que atiende, vende y agenda por ti.</p>
+            </header>
+
+            <button class="btn btn--block auth-google" type="button" data-action="google" disabled>
+              <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
+                <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+                <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+                <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
+              </svg>
+              Continuar con Google
+            </button>
+
+            <div class="auth-divider"><span>o con tu correo</span></div>
+
+            <form class="auth-form" data-form="email" novalidate>
+              <label class="t-footnote t-secondary" for="auth-email">Correo electrónico</label>
+              <input
+                class="field"
+                id="auth-email"
+                name="email"
+                type="email"
+                inputmode="email"
+                autocomplete="email"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="tu@negocio.mx"
+                required
+              />
+              <button class="btn btn--prominent btn--block" type="submit" disabled>Continuar</button>
+            </form>
+
+            <p class="auth-foot t-footnote t-secondary">
+              {
+                mode === 'sign-up' ? (
+                  <>¿Ya tienes cuenta? <a href="/sign-in">Entra aquí</a></>
+                ) : (
+                  <>¿Primera vez? Escribe tu correo y creamos tu cuenta.</>
+                )
+              }
+            </p>
+          </div>
+
+          <div class="auth-step" data-step="code" hidden>
+            <button class="btn btn--plain auth-back" type="button" data-action="back">‹ Cambiar correo</button>
+            <header class="auth-head">
+              <h1 class="t-title-1">Revisa tu correo</h1>
+              <p class="t-subhead t-secondary">
+                Te mandamos un código de 6 dígitos a <strong data-slot="email" />.
+              </p>
+            </header>
+            <form class="auth-form" data-form="code" novalidate>
+              <label class="visually-hidden" for="auth-code">Código de 6 dígitos</label>
+              <input
+                class="field auth-code"
+                id="auth-code"
+                name="code"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxlength="6"
+                placeholder="000000"
+                required
+              />
+              <button class="btn btn--prominent btn--block" type="submit">Verificar</button>
+            </form>
+            <button class="btn btn--plain auth-resend" type="button" data-action="resend" disabled>Reenviar código</button>
+          </div>
+
+          <div class="auth-step" data-step="password" hidden>
+            <header class="auth-head">
+              <h1 class="t-title-1">Último paso</h1>
+              <p class="t-subhead t-secondary">Elige una contraseña de al menos 8 caracteres.</p>
+            </header>
+            <form class="auth-form" data-form="password" novalidate>
+              <label class="t-footnote t-secondary" for="auth-password">Contraseña</label>
+              <input
+                class="field"
+                id="auth-password"
+                name="password"
+                type="password"
+                autocomplete="new-password"
+                minlength="8"
+                required
+              />
+              <button class="btn btn--prominent btn--block" type="submit">Crear cuenta</button>
+            </form>
+          </div>
+        </>
+      )
+    }
+
+    <p class="notice auth-error" data-tone="error" role="alert" hidden></p>
+    <!-- Clerk's bot check for new accounts mounts here when it is needed. -->
+    <div id="clerk-captcha"></div>
+  </section>
+</main>
+
+<script>
+  import { $clerkStore } from '@clerk/astro/client'
+
+  type Clerk = NonNullable<ReturnType<typeof $clerkStore.get>>
+  type SignIn = Clerk['client'] extends infer C ? (C extends { signIn: infer S } ? S : never) : never
+  type SignUp = Clerk['client'] extends infer C ? (C extends { signUp: infer S } ? S : never) : never
+
+  const root = document.querySelector<HTMLElement>('.auth')!
+  const mode = root.dataset.mode as 'sign-in' | 'sign-up' | 'callback'
+  const errorBox = root.querySelector<HTMLElement>('.auth-error')!
+
+  /** Only a path on this site: an outside redirect_url would make this page an open redirect. */
+  function target(): string {
+    const raw = new URLSearchParams(location.search).get('redirect_url')
+    if (!raw) return '/app'
+    try {
+      const url = new URL(raw, location.origin)
+      return url.origin === location.origin ? url.pathname + url.search + url.hash : '/app'
+    } catch {
+      return '/app'
+    }
+  }
+
+  const MESSAGES: Record<string, string> = {
+    form_code_incorrect: 'Ese código no es correcto. Revísalo e intenta otra vez.',
+    verification_expired: 'El código ya venció. Pide uno nuevo.',
+    verification_failed: 'Demasiados intentos con ese código. Pide uno nuevo.',
+    form_param_format_invalid: 'Revisa tu correo, parece que le falta algo.',
+    form_password_pwned: 'Esa contraseña apareció en una filtración de datos. Elige otra.',
+    form_password_length_too_short: 'Usa al menos 8 caracteres.',
+    form_password_not_strong_enough: 'Esa contraseña es muy fácil de adivinar. Elige otra.',
+    captcha_invalid: 'No pudimos comprobar que eres una persona. Recarga la página e intenta otra vez.',
+    captcha_unavailable: 'No pudimos comprobar que eres una persona. Recarga la página e intenta otra vez.',
+    too_many_requests: 'Muchos intentos seguidos. Espera un minuto e intenta otra vez.',
+    user_locked: 'Tu cuenta está bloqueada por un rato por seguridad. Intenta más tarde.',
+  }
+
+  function codeOf(error: unknown): string {
+    const list = (error as { errors?: { code?: string }[] } | null)?.errors
+    return list?.[0]?.code ?? ''
+  }
+
+  function showError(error: unknown) {
+    const code = codeOf(error)
+    if (!code) console.error(error)
+    errorBox.textContent = MESSAGES[code] ?? 'Algo salió mal. Intenta otra vez.'
+    errorBox.hidden = false
+  }
+
+  function clearError() {
+    errorBox.hidden = true
+    errorBox.textContent = ''
+  }
+
+  function show(step: 'start' | 'code' | 'password') {
+    for (const el of root.querySelectorAll<HTMLElement>('[data-step]')) el.hidden = el.dataset.step !== step
+    clearError()
+    const focus = root.querySelector<HTMLInputElement>(`[data-step="${step}"] input`)
+    focus?.focus()
+  }
+
+  /** Disables the form's button and shows a short label while a request runs. */
+  async function busy<T>(button: HTMLButtonElement, label: string, work: () => Promise<T>): Promise<T | undefined> {
+    const before = button.textContent
+    button.disabled = true
+    button.textContent = label
+    clearError()
+    try {
+      return await work()
+    } catch (error) {
+      showError(error)
+      return undefined
+    } finally {
+      button.disabled = false
+      button.textContent = before
+    }
+  }
+
+  function loaded(): Promise<Clerk> {
+    return new Promise((resolve) => {
+      const now = $clerkStore.get()
+      if (now?.loaded) return resolve(now)
+      const stop = $clerkStore.subscribe((clerk) => {
+        if (clerk?.loaded) {
+          queueMicrotask(() => stop())
+          resolve(clerk)
+        }
+      })
+    })
+  }
+
+  async function finish(clerk: Clerk, session: string | null) {
+    await clerk.setActive({ session })
+    location.assign(target())
+  }
+
+  async function callback(clerk: Clerk) {
+    try {
+      await clerk.handleRedirectCallback({
+        signInForceRedirectUrl: target(),
+        signUpForceRedirectUrl: target(),
+        signInUrl: '/sign-in',
+        signUpUrl: '/sign-up',
+      })
+    } catch (error) {
+      showError(error)
+    }
+  }
+
+  async function start(clerk: Clerk) {
+    if (clerk.user) {
+      location.replace(target())
+      return
+    }
+    const emailForm = root.querySelector<HTMLFormElement>('[data-form="email"]')!
+    const codeForm = root.querySelector<HTMLFormElement>('[data-form="code"]')!
+    const passwordForm = root.querySelector<HTMLFormElement>('[data-form="password"]')!
+    const google = root.querySelector<HTMLButtonElement>('[data-action="google"]')!
+    const resend = root.querySelector<HTMLButtonElement>('[data-action="resend"]')!
+    const emailSlot = root.querySelector<HTMLElement>('[data-slot="email"]')!
+    const emailButton = emailForm.querySelector<HTMLButtonElement>('button')!
+
+    let flow: { kind: 'in'; attempt: SignIn; emailId: string } | { kind: 'up'; attempt: SignUp } | null = null
+    let timer = 0
+
+    google.disabled = false
+    emailButton.disabled = false
+
+    function cooldown(seconds: number) {
+      window.clearInterval(timer)
+      let left = seconds
+      resend.disabled = true
+      resend.textContent = `Reenviar código en ${left} s`
+      timer = window.setInterval(() => {
+        left -= 1
+        if (left > 0) {
+          resend.textContent = `Reenviar código en ${left} s`
+          return
+        }
+        window.clearInterval(timer)
+        resend.disabled = false
+        resend.textContent = 'Reenviar código'
+      }, 1000)
+    }
+
+    async function sendCode() {
+      if (!flow) return
+      if (flow.kind === 'in') {
+        await flow.attempt.prepareFirstFactor({ strategy: 'email_code', emailAddressId: flow.emailId })
+      } else {
+        await flow.attempt.prepareEmailAddressVerification({ strategy: 'email_code' })
+      }
+      cooldown(30)
+    }
+
+    google.addEventListener('click', () => {
+      void busy(google, 'Abriendo Google…', async () => {
+        const back = `/sign-in/sso-callback?redirect_url=${encodeURIComponent(target())}`
+        const resource = mode === 'sign-up' ? clerk.client!.signUp : clerk.client!.signIn
+        await resource.authenticateWithRedirect({
+          strategy: 'oauth_google',
+          redirectUrl: back,
+          redirectUrlComplete: target(),
+        })
+      })
+    })
+
+    emailForm.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const email = String(new FormData(emailForm).get('email') ?? '').trim()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        showError({ errors: [{ code: 'form_param_format_invalid' }] })
+        return
+      }
+      void busy(emailButton, 'Enviando código…', async () => {
+        try {
+          const attempt = await clerk.client!.signIn.create({ identifier: email })
+          const factor = attempt.supportedFirstFactors?.find((item) => item.strategy === 'email_code')
+          if (!factor || !('emailAddressId' in factor)) throw new Error('email_code is not enabled')
+          flow = { kind: 'in', attempt, emailId: factor.emailAddressId }
+        } catch (error) {
+          // A new email: the same code creates the account.
+          if (codeOf(error) !== 'form_identifier_not_found') throw error
+          flow = { kind: 'up', attempt: await clerk.client!.signUp.create({ emailAddress: email }) }
+        }
+        await sendCode()
+        emailSlot.textContent = email
+        show('code')
+      })
+    })
+
+    codeForm.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const code = String(new FormData(codeForm).get('code') ?? '').replace(/\D/g, '')
+      if (code.length !== 6 || !flow) {
+        showError({ errors: [{ code: 'form_code_incorrect' }] })
+        return
+      }
+      void busy(codeForm.querySelector('button')!, 'Verificando…', async () => {
+        if (flow!.kind === 'in') {
+          const result = await flow!.attempt.attemptFirstFactor({ strategy: 'email_code', code })
+          if (result.status === 'complete') return finish(clerk, result.createdSessionId)
+          throw new Error(`sign-in status ${result.status}`)
+        }
+        const result = await flow!.attempt.attemptEmailAddressVerification({ code })
+        if (result.status === 'complete') return finish(clerk, result.createdSessionId)
+        if (result.missingFields.includes('password')) {
+          flow = { kind: 'up', attempt: result }
+          show('password')
+          return
+        }
+        throw new Error(`sign-up missing ${result.missingFields.join(', ')}`)
+      })
+    })
+
+    // Six digits typed or pasted is the whole answer: no need to press the button.
+    const codeInput = codeForm.querySelector<HTMLInputElement>('input')!
+    codeInput.addEventListener('input', () => {
+      codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6)
+      if (codeInput.value.length === 6) codeForm.requestSubmit()
+    })
+
+    passwordForm.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const password = String(new FormData(passwordForm).get('password') ?? '')
+      if (password.length < 8 || flow?.kind !== 'up') {
+        showError({ errors: [{ code: 'form_password_length_too_short' }] })
+        return
+      }
+      void busy(passwordForm.querySelector('button')!, 'Creando tu cuenta…', async () => {
+        const result = await (flow as { attempt: SignUp }).attempt.update({ password })
+        if (result.status === 'complete') return finish(clerk, result.createdSessionId)
+        throw new Error(`sign-up missing ${result.missingFields.join(', ')}`)
+      })
+    })
+
+    resend.addEventListener('click', () => {
+      void busy(resend, 'Enviando…', sendCode)
+    })
+
+    root.querySelector('[data-action="back"]')!.addEventListener('click', () => {
+      window.clearInterval(timer)
+      flow = null
+      codeInput.value = ''
+      show('start')
+    })
+  }
+
+  void loaded().then((clerk) => (mode === 'callback' ? callback(clerk) : start(clerk)))
+</script>
+
+<style>
+  .auth {
+    min-height: 100dvh;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: var(--space-5);
+    padding: calc(env(safe-area-inset-top) + var(--space-6)) var(--space-4)
+      calc(env(safe-area-inset-bottom) + var(--space-6));
+    background:
+      radial-gradient(60rem 30rem at 50% -10%, rgba(122, 52, 196, 0.16), transparent 70%),
+      var(--bg-grouped);
+  }
+  .auth-brand {
+    display: inline-flex;
+    border-radius: 50%;
+  }
+  .auth-card {
+    width: min(100%, 400px);
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-6) var(--space-5);
+    border-radius: var(--radius-lg);
+    background: var(--bg-cell);
+    box-shadow:
+      0 1px 0 var(--glass-highlight) inset,
+      0 20px 50px -20px rgba(0, 0, 0, 0.25);
+  }
+  .auth-step {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .auth-step[hidden] {
+    display: none;
+  }
+  .auth-step[data-step='callback'] {
+    justify-items: center;
+    text-align: center;
+    padding-block: var(--space-4);
+  }
+  .auth-head {
+    display: grid;
+    gap: var(--space-2);
+    text-align: center;
+  }
+  .auth-head h1 {
+    margin: 0;
+  }
+  .auth-head p {
+    margin: 0;
+  }
+  .auth-google {
+    background: var(--bg-cell);
+    color: var(--label);
+    box-shadow: 0 0 0 1px var(--separator) inset;
+  }
+  .auth-divider {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--label-2);
+    font-size: var(--text-footnote);
+  }
+  .auth-divider::before,
+  .auth-divider::after {
+    content: '';
+    height: 1px;
+    background: var(--separator);
+  }
+  .auth-form {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .auth-form .btn {
+    margin-top: var(--space-2);
+  }
+  .auth-code {
+    min-height: 56px;
+    text-align: center;
+    font: 600 1.75rem / 1 var(--font-mono);
+    letter-spacing: 0.5em;
+    padding-left: calc(var(--space-4) + 0.5em);
+  }
+  .auth-back {
+    justify-self: start;
+    margin-left: calc(-1 * var(--space-2));
+    min-height: 32px;
+  }
+  .auth-resend {
+    justify-self: center;
+    font-size: var(--text-subhead);
+  }
+  .auth-resend:disabled {
+    color: var(--label-2);
+    cursor: default;
+  }
+  .btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .auth-foot {
+    margin: 0;
+    text-align: center;
+  }
+  .auth-foot a {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  .auth-error {
+    margin: 0;
+  }
+  .auth-error[hidden] {
+    display: none;
+  }
+  #clerk-captcha:empty {
+    display: none;
+  }
+  .auth-spinner {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 3px solid var(--fill);
+    border-top-color: var(--accent);
+    animation: auth-spin 0.8s linear infinite;
+  }
+  @keyframes auth-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .auth-spinner {
+      animation-duration: 2.4s;
+    }
+  }
+</style>

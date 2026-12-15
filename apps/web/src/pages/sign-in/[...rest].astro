@@ -1,9 +1,10 @@
 ---
-import { SignIn } from '@clerk/astro/components'
+import AuthFlow from '../../components/AuthFlow.astro'
 import Base from '../../layouts/Base.astro'
+
+// Google sends the browser back to /sign-in/sso-callback; any other sub-path shows the form.
+const callback = Astro.params.rest === 'sso-callback'
 ---
 <Base title="Entrar · Clientfy">
-  <main class="screen" style="display:grid; place-items:center; min-height:100dvh; padding-block: var(--space-6);">
-    <SignIn path="/sign-in" />
-  </main>
+  <AuthFlow mode={callback ? 'callback' : 'sign-in'} />
 </Base>
