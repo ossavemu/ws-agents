@@ -20,6 +20,13 @@ describe('parseActions', () => {
     expect(parseActions('[[Dueno]]').actions).toEqual([{ kind: 'handoff' }])
   })
 
+  it('reads a confirmation once, with or without the accent', () => {
+    expect(parseActions('¡Perfecto! [[CONFIRMAR]] [[confirmar]]')).toEqual({
+      text: '¡Perfecto!',
+      actions: [{ kind: 'confirm' }],
+    })
+  })
+
   it('keeps only the first booking of a turn', () => {
     const { actions } = parseActions('[[RESERVAR 2026-12-17 09:00 | A]][[RESERVAR 2026-12-17 10:00 | A]]')
     expect(actions).toHaveLength(1)

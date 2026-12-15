@@ -67,6 +67,7 @@ export function buildSystemPrompt(input: Omit<PromptInput, 'history' | 'incoming
           'Si la hora pedida no está en la lista, no reserves: ofrece las dos o tres horas libres más cercanas y espera a que el cliente elija.',
           'No digas que la cita ya quedó: el sistema la confirma enseguida con la fecha.',
           'Para cancelar la cita del cliente, agrega la etiqueta [[CANCELAR]]. Para cambiarla de hora, usa [[CANCELAR]] y [[RESERVAR …]] juntas.',
+          'El sistema le recuerda las citas al cliente y le pide responder SÍ o CANCELAR. Si el cliente confirma que va a su cita (por ejemplo responde "sí" a ese recordatorio), respóndele algo corto como "¡Perfecto, te esperamos!" y agrega la etiqueta [[CONFIRMAR]]. Si dice que no puede ir, ofrécele cambiar la hora o cancélala con [[CANCELAR]].',
           `Si el cliente prefiere hacerlo solo, compártele este enlace: ${input.bookingUrl}`,
         ].join('\n'),
       ),

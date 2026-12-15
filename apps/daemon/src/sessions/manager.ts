@@ -18,6 +18,7 @@ type Listener = (state: SessionState) => void
 /** Every business's WhatsApp session lives in this one process. */
 export class SessionManager {
   readonly #sessions = new Map<string, WaSession>()
+  readonly #agents = new Map<string, Agent>()
   readonly #listeners = new Map<string, Set<Listener>>()
   readonly #store: Store
   readonly #chat: ChatFn
@@ -82,6 +83,7 @@ export class SessionManager {
     if (session) {
       await session.logout()
       this.#sessions.delete(businessId)
+      this.#agents.delete(businessId)
     } else {
       await this.#store.saveSession(businessId, 'logged_out', '', '')
     }
@@ -137,6 +139,10 @@ export class SessionManager {
           notes.push('En WhatsApp, aquí se cancelaría la próxima cita de este cliente.')
           return null
         },
+        confirm: async () => {
+          notes.push('En WhatsApp, aquí la próxima cita de este cliente quedaría confirmada en tu agenda.')
+          return null
+        },
         handoff: async () => {
           notes.push(
             business.ownerPhone
@@ -172,6 +178,22 @@ export class SessionManager {
   async stopAll(): Promise<void> {
     await Promise.all([...this.#sessions.values()].map((session) => session.stop()))
     this.#sessions.clear()
+    this.#agents.clear()
+  }
+
+  /** Send the reminders that are due, business by business, through the sessions that are open. */
+  async remindDue(now = Date.now()): Promise<number> {
+    let sent = 0
+    for (const [businessId, session] of this.#sessions) {
+      const agent = this.#agents.get(businessId)
+      if (session.state.status !== 'open' || !agent) {
+        continue
+      }
+      sent += await agent
+        .remindDue(now)
+        .catch((error: unknown) => (this.#logger.error({ err: error, businessId }, 'reminders failed'), 0))
+    }
+    return sent
   }
 
   #get(businessId: string): WaSession {
@@ -185,17 +207,17 @@ export class SessionManager {
       logger: this.#logger,
       events: { onState: (state) => this.#onState(state) },
     })
-    session.attachAgent(
-      new Agent({
-        businessId,
-        store: this.#store,
-        chat: this.#chat,
-        media: this.#media,
-        outbox: session,
-        options: this.#options,
-        logger: this.#logger.child({ businessId }),
-      }),
-    )
+    const agent = new Agent({
+      businessId,
+      store: this.#store,
+      chat: this.#chat,
+      media: this.#media,
+      outbox: session,
+      options: this.#options,
+      logger: this.#logger.child({ businessId }),
+    })
+    session.attachAgent(agent)
+    this.#agents.set(businessId, agent)
     this.#sessions.set(businessId, session)
     return session
   }

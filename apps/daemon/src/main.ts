@@ -36,6 +36,7 @@ const manager = new SessionManager({
     historyLimit: config.historyLimit,
     ownerPauseMinutes: config.ownerPauseMinutes,
     debounceMs: config.debounceMs,
+    reminderGapMs: 1_500,
   },
 })
 
@@ -48,6 +49,24 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
 const resumed = await manager.resume()
 logger.info({ resumed }, 'sessions resumed')
 
+// Appointment reminders: once a minute, never two rounds at the same time.
+let reminding = false
+const reminders = config.reminders
+  ? setInterval(() => {
+      if (reminding) {
+        return
+      }
+      reminding = true
+      void manager
+        .remindDue()
+        .catch((error: unknown) => logger.error({ err: error }, 'reminder round failed'))
+        .finally(() => {
+          reminding = false
+        })
+    }, 60_000)
+  : undefined
+logger.info({ reminders: config.reminders }, 'appointment reminders')
+
 let stopping = false
 async function shutdown(signal: string): Promise<void> {
   if (stopping) {
@@ -55,6 +74,7 @@ async function shutdown(signal: string): Promise<void> {
   }
   stopping = true
   logger.info({ signal }, 'shutting down')
+  clearInterval(reminders)
   server.close()
   await manager.stopAll()
   process.exit(0)

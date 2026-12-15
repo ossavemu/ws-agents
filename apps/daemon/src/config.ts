@@ -25,6 +25,8 @@ export type Config = {
   historyLimit: number
   /** When the owner writes in a chat from their phone, the assistant stays quiet this long. */
   ownerPauseMinutes: number
+  /** Appointment reminders to customers; REMINDERS=off turns them off. */
+  reminders: boolean
 }
 
 function intFrom(value: string | undefined, fallback: number): number {
@@ -101,5 +103,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     debounceMs: intFrom(env.REPLY_DEBOUNCE_MS, 3_000),
     historyLimit: intFrom(env.HISTORY_LIMIT, 16),
     ownerPauseMinutes: intFrom(env.OWNER_PAUSE_MINUTES, 12 * 60),
+    reminders: (env.REMINDERS ?? '').trim().toLowerCase() !== 'off',
   }
 }

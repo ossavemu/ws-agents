@@ -192,6 +192,10 @@ export const appointments = sqliteTable(
     source: text('source', { enum: ['web', 'assistant', 'owner'] })
       .notNull()
       .default('web'),
+    /** Reminders already sent to the customer: 0 none, 1 the day before, 2 the same day. */
+    reminderStage: integer('reminder_stage').notNull().default(0),
+    /** When the customer confirmed after a reminder; null until then. */
+    confirmedAt: integer('confirmed_at'),
     createdAt: integer('created_at').notNull().default(now),
   },
   (table) => [

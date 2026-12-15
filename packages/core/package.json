@@ -10,7 +10,8 @@
     "./daemon-api": "./src/daemon-api.ts",
     "./env": "./src/env.ts",
     "./appointments": "./src/appointments.ts",
-    "./access": "./src/access.ts"
+    "./access": "./src/access.ts",
+    "./reminders": "./src/reminders.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

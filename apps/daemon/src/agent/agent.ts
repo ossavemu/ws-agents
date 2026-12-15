@@ -2,6 +2,7 @@ import { describeInstant } from '@ws-agents/core/booking'
 import { formatPhone, phoneToJid } from '@ws-agents/core/phone'
 import type { Access } from '@ws-agents/core/access'
 import { accessOf } from '@ws-agents/core/access'
+import { reminderDue, reminderText, stageAfter } from '@ws-agents/core/reminders'
 import type { Business, Contact } from '@ws-agents/core/schema'
 import type { Logger } from 'pino'
 import { decide } from '../guard/guard.ts'
@@ -31,6 +32,9 @@ export type AgentStore = Pick<
   | 'upcomingFor'
   | 'bookSlot'
   | 'cancelAppointment'
+  | 'confirmAppointment'
+  | 'remindable'
+  | 'claimReminder'
   | 'nameContact'
   | 'activity'
   | 'cancellations'
@@ -43,6 +47,8 @@ export type AgentOptions = {
   historyLimit: number
   ownerPauseMinutes: number
   debounceMs: number
+  /** Pause between two reminders of one business, so a busy morning does not look like a blast. */
+  reminderGapMs?: number
 }
 
 export type InboundEvent = {
@@ -257,6 +263,56 @@ export class Agent {
     }
   }
 
+  /**
+   * Send the appointment reminders that are due now. Each one is claimed in the database
+   * before it goes out, so it is sent at most once. Returns how many were sent.
+   */
+  async remindDue(now: number): Promise<number> {
+    const business = await this.#store.business(this.#businessId)
+    if (!business || !business.botEnabled) {
+      return 0
+    }
+    const franchise = business.franchiseId ? await this.#store.franchise(business.franchiseId) : null
+    if (!accessOf(business, franchise, now).canReply) {
+      return 0
+    }
+    let sent = 0
+    for (const appointment of await this.#store.remindable(business.id, now)) {
+      const kind = reminderDue(appointment, now)
+      if (!kind || !appointment.customerPhone) {
+        continue
+      }
+      if (!(await this.#store.claimReminder(appointment.id, appointment.reminderStage, stageAfter(kind)))) {
+        continue
+      }
+      const known = appointment.contactId ? await this.#store.contact(appointment.contactId) : undefined
+      const contact =
+        known ??
+        (await this.#store.upsertContact(
+          business.id,
+          phoneToJid(appointment.customerPhone),
+          appointment.customerPhone,
+          '',
+        ))
+      if (isBlocked(contact, now)) {
+        continue
+      }
+      if (sent > 0 && this.#options.reminderGapMs) {
+        await new Promise((resolve) => setTimeout(resolve, this.#options.reminderGapMs))
+      }
+      try {
+        await this.#deliver(contact.jid, contact.id, reminderText(kind, appointment, business))
+        sent += 1
+      } catch (error) {
+        this.#logger.warn({ businessId: business.id, err: error }, 'could not send a reminder')
+      }
+    }
+    if (sent > 0) {
+      this.#logger.info({ businessId: business.id, sent }, 'appointment reminders sent')
+    }
+    return sent
+  }
+
   async #deliver(jid: string, contactId: string, text: string): Promise<void> {
     const waId = await this.#outbox.sendText(jid, text)
     await this.#store.addMessage({
@@ -321,6 +377,13 @@ export class Agent {
           `❌ ${who(target.customerName)} ${verb} el ${describeInstant(target.startsAt, business.timezone)}.`,
         )
         return target.startsAt
+      },
+      confirm: async () => {
+        const [next] = await this.#store.upcomingFor(business.id, contact, now)
+        if (!next || !(await this.#store.confirmAppointment(business.id, next.id, now))) {
+          return null
+        }
+        return next.startsAt
       },
       handoff: async () => {
         await this.#store.pauseContact(contact.id, now + this.#options.ownerPauseMinutes * 60_000)

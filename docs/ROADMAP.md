@@ -7,7 +7,7 @@ Now: everything runs locally and on one Mac. Later, in this order:
    number of WhatsApp sessions. The daemon enforces the session limit on `start`.
 2. **Production deploy.** Turso database, web on Vercel with real Clerk keys, daemon
    on an always-on machine behind a tunnel or a private network.
-3. **Reminders.** WhatsApp reminder the day before each booking.
+3. **Reminders.** Done: 24 h and 2 h before each booking, asking to confirm (see below).
 4. **Billing.** Charge the Profesional plan; the limit and the usage card already work.
 5. **Decision model on real data.** Today it learns from invented chats. Once there
    are real conversations, let owners mark wrong decisions (the "Quitar bloqueo"
@@ -26,7 +26,7 @@ they are not lost; the left column is what it did, the right one where it stands
 | 3 s message queue, typing signal                                                                       | Done (`ChatDebouncer`, `setTyping`)                                                                           |
 | Voice notes transcribed                                                                                | Done (Deepgram), plus photos and PDFs read by Gemini                                                          |
 | Booking link per customer (short URL), virtual or in-person appointment types with their own calendars | Booking in chat and at `/r/<slug>`. **Missing: appointment types** (virtual with a meeting link, in person)   |
-| After a web booking, the bot confirms on WhatsApp and offers a reminder                                | Confirmation done. **Missing: reminder** the day before / an hour before                                      |
+| After a web booking, the bot confirms on WhatsApp and offers a reminder                                | Done: reminders 24 h and 2 h before; the customer answers SÍ (confirmed) or CANCELAR                          |
 | Sends the shop's catalog, menu or price list (PDF, DOCX, XLSX…) when a customer asks                   | **Missing.** Owner uploads files; the model asks for them with a tag, the daemon sends them                   |
 | Sends the shop's photos when asked                                                                     | **Missing**, same mechanism as files                                                                          |
 | Answers from the shop's training documents (RAG over Pinecone)                                         | **Missing.** For small shops, extract the text once and keep it in the prompt; a vector store only if needed  |
@@ -34,3 +34,19 @@ they are not lost; the left column is what it did, the right one where it stands
 | WhatsApp demo for prospects: asks 5 questions about their business, then acts as their assistant       | Only the owner-side simulator. **Missing** on Clientfy's own sales number                                     |
 | Live conversation monitor (SSE)                                                                        | Conversation pages, not live                                                                                  |
 | Searches the shop's website while answering                                                            | Not planned: the profile and uploaded files are the source of truth                                           |
+
+## Appointment reminders
+
+The daemon checks once a minute (`REMINDERS=off` turns it off) and, for each business with
+an open WhatsApp session that may answer customers, sends:
+
+- **The day before**, inside the last 24 h, asking to confirm with SÍ or CANCELAR. Only for
+  bookings made at least a day ahead.
+- **The same day**, inside the last 2 h: asks again if not confirmed, otherwise says when
+  and where. Not for bookings made less than 2 h ahead, nor within 15 min of the start.
+
+The rules are `reminderDue` in `packages/core/src/reminders.ts`. Each reminder is claimed
+in the database (`appointments.reminder_stage`) before it is sent, so it goes out at most
+once, and it is stored in the chat so the assistant understands the answer: `[[CONFIRMAR]]`
+sets `confirmed_at` (shown as "Confirmada" in Agenda), `[[CANCELAR]]` cancels and tells the
+owner. Reminders of one business are spaced 1.5 s apart; blocked contacts get none.

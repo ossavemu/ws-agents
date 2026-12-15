@@ -76,6 +76,8 @@ export async function bookSlot(db: Db, input: BookingInput): Promise<BookingResu
     status: 'booked',
     note: input.note,
     source: input.source,
+    reminderStage: 0,
+    confirmedAt: null,
     createdAt: input.now,
   }
   try {
@@ -117,6 +119,16 @@ export async function cancelAppointment(db: Db, businessId: string, id: string):
   const rows = await db
     .update(appointments)
     .set({ status: 'cancelled' })
+    .where(and(eq(appointments.id, id), eq(appointments.businessId, businessId), eq(appointments.status, 'booked')))
+    .returning({ id: appointments.id })
+  return rows.length > 0
+}
+
+/** Mark a booked appointment as confirmed by the customer; false if it is gone or cancelled. */
+export async function confirmAppointment(db: Db, businessId: string, id: string, now: number): Promise<boolean> {
+  const rows = await db
+    .update(appointments)
+    .set({ confirmedAt: now })
     .where(and(eq(appointments.id, id), eq(appointments.businessId, businessId), eq(appointments.status, 'booked')))
     .returning({ id: appointments.id })
   return rows.length > 0

@@ -114,7 +114,12 @@ const time = (value: number) => describeInstant(value, business.timezone).split(
                   <span class="t-headline" style="width:56px">{time(item.startsAt)}</span>
                   <span class="grow">
                     <span class="t-body truncate" style="display:block">{item.customerName}</span>
-                    <span class="t-footnote muted">{formatPhone(item.customerPhone)}{item.note ? ` · ${item.note}` : ''}</span>
+                    <span class="t-footnote muted" style="display:block">{formatPhone(item.customerPhone)}{item.note ? ` · ${item.note}` : ''}</span>
+                    {item.confirmedAt ? (
+                      <span class="badge" data-tone="ok" style="margin-top: var(--space-1);">Confirmada</span>
+                    ) : item.reminderStage > 0 ? (
+                      <span class="badge" data-tone="warn" style="margin-top: var(--space-1);" title="Le recordamos la cita y aún no responde">Por confirmar</span>
+                    ) : null}
                   </span>
                   <form method="post" onsubmit="return confirm('¿Cancelar esta cita? Le avisaremos al cliente.')">
                     <input type="hidden" name="_action" value="cancel" />

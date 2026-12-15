@@ -2,6 +2,7 @@
 export type Action =
   | { kind: 'book'; date: string; minute: number; name: string }
   | { kind: 'cancel' }
+  | { kind: 'confirm' }
   | { kind: 'handoff' }
 
 const TAG = /\[\[([^[\]]*)\]\]/g
@@ -31,6 +32,8 @@ export function parseActions(reply: string): { text: string; actions: Action[] }
       .toUpperCase()
     if (word === 'CANCELAR' && !actions.some((action) => action.kind === 'cancel')) {
       actions.push({ kind: 'cancel' })
+    } else if (word === 'CONFIRMAR' && !actions.some((action) => action.kind === 'confirm')) {
+      actions.push({ kind: 'confirm' })
     } else if (word === 'DUENO' && !actions.some((action) => action.kind === 'handoff')) {
       actions.push({ kind: 'handoff' })
     }

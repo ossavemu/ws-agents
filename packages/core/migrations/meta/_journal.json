@@ -36,6 +36,13 @@
       "when": 1797349098000,
       "tag": "0004_backfill_trial_end",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797350553791,
+      "tag": "0005_opposite_tusk",
+      "breakpoints": true
     }
   ]
 }

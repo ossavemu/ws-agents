@@ -1,12 +1,20 @@
 import type { BookingInput, BookingResult } from '@ws-agents/core/appointments'
-import { bookSlot, cancelAppointment, freeSlots, slotQuery, upcomingFor } from '@ws-agents/core/appointments'
+import {
+  bookSlot,
+  cancelAppointment,
+  confirmAppointment,
+  freeSlots,
+  slotQuery,
+  upcomingFor,
+} from '@ws-agents/core/appointments'
 import type { Day } from '@ws-agents/core/booking'
 import { isBookable } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { newId } from '@ws-agents/core/db'
 import type { Appointment, Business, Contact, Franchise, WaStatus } from '@ws-agents/core/schema'
 import { appointments, businesses, contacts, franchises, messages, waSessions } from '@ws-agents/core/schema'
-import { and, asc, count, desc, eq, gte, sql } from 'drizzle-orm'
+import { DAY_BEFORE, TOO_LATE } from '@ws-agents/core/reminders'
+import { and, asc, count, desc, eq, gte, lt, lte, sql } from 'drizzle-orm'
 import type { HistoryItem } from './agent/prompt.ts'
 import type { Activity } from './guard/features.ts'
 
@@ -130,6 +138,40 @@ export class Store {
 
   async cancelAppointment(businessId: string, id: string): Promise<boolean> {
     return cancelAppointment(this.#db, businessId, id)
+  }
+
+  async confirmAppointment(businessId: string, id: string, now: number): Promise<boolean> {
+    return confirmAppointment(this.#db, businessId, id, now)
+  }
+
+  /** Booked appointments that may need a reminder soon: within the next day, not all sent. */
+  async remindable(businessId: string, now: number): Promise<Appointment[]> {
+    return this.#db
+      .select()
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.businessId, businessId),
+          eq(appointments.status, 'booked'),
+          gte(appointments.startsAt, now + TOO_LATE),
+          lte(appointments.startsAt, now + DAY_BEFORE),
+          lt(appointments.reminderStage, 2),
+        ),
+      )
+      .orderBy(asc(appointments.startsAt))
+  }
+
+  /**
+   * Claim a reminder before sending it: moves the stage only if nobody did yet, so a
+   * restart or a second tick cannot send the same reminder twice.
+   */
+  async claimReminder(id: string, from: number, to: number): Promise<boolean> {
+    const rows = await this.#db
+      .update(appointments)
+      .set({ reminderStage: to })
+      .where(and(eq(appointments.id, id), eq(appointments.reminderStage, from), eq(appointments.status, 'booked')))
+      .returning({ id: appointments.id })
+    return rows.length > 0
   }
 
   /** Whether a slot could be booked right now, without booking it (for the simulator). */

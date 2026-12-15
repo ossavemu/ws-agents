@@ -333,6 +333,107 @@ describe('Agent', () => {
   })
 })
 
+/** A booking for Thursday 9:00 made three days ago, from the web page (no contact yet). */
+const bookThursday = async (patch: Partial<typeof appointments.$inferInsert> = {}) => {
+  await db.insert(appointments).values({
+    id: 'apt-1',
+    businessId: 'biz-1',
+    contactId: null,
+    customerName: 'Ana Prueba',
+    customerPhone: CUSTOMER_PHONE,
+    startsAt: THU_9,
+    endsAt: THU_9 + 30 * 60_000,
+    source: 'web',
+    createdAt: NOW - 3 * 86_400_000,
+    ...patch,
+  })
+}
+const row = async () => db.query.appointments.findFirst({ where: eq(appointments.id, 'apt-1') })
+
+describe('Agent reminders', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('sends the day-before reminder once, to the booked phone, and keeps it in the chat', async () => {
+    const t = await setup()
+    await bookThursday()
+    expect(await t.agent.remindDue(NOW)).toBe(1)
+    expect(await t.agent.remindDue(NOW + 60_000)).toBe(0)
+    expect(t.toCustomer()).toEqual([
+      'Hola Ana, soy Lucía de *Panadería La Espiga*. Te recuerdo tu cita del *jueves 17 de diciembre, 09:00*. ¿Nos confirmas? Responde *SÍ* para confirmar o *CANCELAR* si no puedes venir.',
+    ])
+    expect((await row())?.reminderStage).toBe(1)
+    expect(await t.authors()).toEqual(['assistant'])
+  })
+
+  it('confirms the booking when the customer answers yes', async () => {
+    const t = await setup()
+    await bookThursday()
+    await t.agent.remindDue(NOW)
+    t.replies.push('¡Perfecto, te esperamos!\n[[CONFIRMAR]]')
+    await t.say('sí')
+    expect(t.toCustomer().at(-1)).toBe('¡Perfecto, te esperamos!')
+    expect((await row())?.confirmedAt).toBe(NOW + 1000)
+    // The model saw the reminder it is answering.
+    expect(
+      t.prompts[0]?.some((message) => message.role === 'assistant' && message.content.includes('Te recuerdo tu cita')),
+    ).toBe(true)
+    expect(t.prompts[0]?.[0]?.content).toContain('[[CONFIRMAR]]')
+  })
+
+  it('cancels and tells the owner when the customer cannot come', async () => {
+    const t = await setup()
+    await bookThursday()
+    await t.agent.remindDue(NOW)
+    t.replies.push('Listo, la cancelo.\n[[CANCELAR]]')
+    await t.say('CANCELAR')
+    expect((await row())?.status).toBe('cancelled')
+    expect(t.toOwner().at(-1)).toContain('canceló su cita el jueves 17 de diciembre, 09:00')
+  })
+
+  it('says only where to go the same day once confirmed', async () => {
+    const t = await setup()
+    await bookThursday({ reminderStage: 1, confirmedAt: NOW })
+    const sameDay = THU_9 - 2 * 3_600_000
+    vi.setSystemTime(sameDay)
+    expect(await t.agent.remindDue(sameDay)).toBe(1)
+    expect(t.toCustomer()).toEqual([
+      'Hola Ana, te esperamos hoy a las *09:00* en *Panadería La Espiga*. Estamos en Calle 10 # 20-30.',
+    ])
+    expect((await row())?.reminderStage).toBe(2)
+  })
+
+  it('sends nothing when the assistant cannot answer, and keeps the reminder for later', async () => {
+    const t = await setup({ status: 'trial', trialEndsAt: NOW - 1000 })
+    await bookThursday()
+    expect(await t.agent.remindDue(NOW)).toBe(0)
+    expect(t.sent).toEqual([])
+    expect((await row())?.reminderStage).toBe(0)
+  })
+
+  it('skips a blocked contact', async () => {
+    const t = await setup()
+    await t.agent.onInbound(text('hola'))
+    const id = (await t.contact())!.id
+    await db
+      .update(contacts)
+      .set({ blockedUntil: NOW + 86_400_000 })
+      .where(eq(contacts.id, id))
+    await bookThursday({ contactId: id })
+    expect(await t.agent.remindDue(NOW)).toBe(0)
+    expect(t.toCustomer()).toEqual([])
+  })
+
+  it('ignores cancelled bookings', async () => {
+    const t = await setup()
+    await bookThursday({ status: 'cancelled' })
+    expect(await t.agent.remindDue(NOW)).toBe(0)
+  })
+})
+
 describe('dropTrailingCustomer', () => {
   it('removes only trailing customer messages, up to the count', () => {
     const items = [{ author: 'customer' }, { author: 'assistant' }, { author: 'customer' }, { author: 'customer' }]

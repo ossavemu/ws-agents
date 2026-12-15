@@ -31,6 +31,8 @@ export type Effects = {
   book(input: { startsAt: number; name: string }): Promise<{ ok: true; id: string } | { ok: false }>
   /** Cancel the customer's next booking other than `exceptId`; returns its start, or null if none. */
   cancel(exceptId: string | null): Promise<number | null>
+  /** Mark the customer's next booking as confirmed; returns its start, or null if none. */
+  confirm(): Promise<number | null>
   handoff(): Promise<void>
 }
 
@@ -89,6 +91,10 @@ export async function runTurn(
     } else if (cancelled === null && !bookedId) {
       notes.push('No encontré citas próximas a tu nombre.')
     }
+  }
+  // Confirming only makes sense for a booking that stays as it is.
+  if (parsed.actions.some((action) => action.kind === 'confirm') && booking && !book && !wantsCancel) {
+    await effects.confirm()
   }
   if (parsed.actions.some((action) => action.kind === 'handoff')) {
     await effects.handoff()
