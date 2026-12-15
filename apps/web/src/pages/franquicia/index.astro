@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm'
 import Icon from '../../components/Icon.astro'
 import AppShell from '../../layouts/AppShell.astro'
 import { EMAIL, accessLabel, businessRows, createInvite, seatsUsed, waLabel } from '../../lib/console.ts'
+import { salesLink } from '../../lib/contact.ts'
 import { myFranchises, viewer } from '../../lib/roles.ts'
 import { createBusiness } from '../../lib/server.ts'
 import { field } from '../../lib/text.ts'
@@ -42,6 +43,8 @@ if (Astro.request.method === 'POST') {
 const rows = await businessRows(eq(businesses.franchiseId, franchise.id))
 const used = rows.length
 const full = used >= franchise.maxSessions
+const moreSeats = salesLink(`Hola, quiero más sesiones para la franquicia ${franchise.name}.`)
+const reactivate = salesLink(`Hola, quiero reactivar la franquicia ${franchise.name}.`)
 const online = rows.filter((row) => row.wa === 'open').length
 ---
 <AppShell title={franchise.name} tab="" section="franquicia" subtitle="Tu franquicia en Clientfy.">
@@ -54,7 +57,7 @@ const online = rows.filter((row) => row.wa === 'open').length
       </nav>
     )}
     {franchise.status !== 'active' && (
-      <p class="notice" data-tone="warn">Tu franquicia está pausada: tus negocios no están respondiendo. Habla con Clientfy.</p>
+      <p class="notice" data-tone="warn">Tu franquicia está pausada: tus negocios no están respondiendo. {reactivate ? <a href={reactivate} target="_blank" rel="noopener">Escríbele a Clientfy</a> : 'Habla con Clientfy'}.</p>
     )}
 
     <section class="plan-card" aria-labelledby="cupo" data-state={full ? 'low' : 'ok'}>
@@ -98,6 +101,7 @@ const online = rows.filter((row) => row.wa === 'open').length
         {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
         <h2 id="sin-cupo" class="t-headline">No quedan sesiones libres</h2>
         <p class="t-subhead muted">Pide más a Clientfy para agregar otro negocio.</p>
+        {moreSeats && <a class="btn btn--tinted btn--block" href={moreSeats} target="_blank" rel="noopener"><Icon name="message" />Pedir más sesiones</a>}
       </section>
     ) : (
       <details class="card" open={rows.length === 0 || Boolean(error)}>

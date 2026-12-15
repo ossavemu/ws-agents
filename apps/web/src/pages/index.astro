@@ -3,9 +3,11 @@ import Icon from '../components/Icon.astro'
 import Logo from '../components/Logo.astro'
 import Base from '../layouts/Base.astro'
 import { OFFERS, TRIAL_DAYS } from '@ws-agents/core/access'
+import { salesLink } from '../lib/contact.ts'
 
 const signedIn = Boolean(Astro.locals.auth().userId)
 const start = signedIn ? { href: '/app', label: 'Ir a mi panel' } : { href: '/sign-up', label: 'Probar gratis' }
+const franchiseContact = salesLink('Hola, me interesa Clientfy para mi franquicia o agencia.')
 const money = (value: number) => new Intl.NumberFormat('es-MX', { maximumFractionDigits: 0 }).format(value)
 
 const industries = [
@@ -202,7 +204,7 @@ const faqs = [
               <ul>
                 {plan.features.map((feature) => <li><Icon name="check" size={16} />{feature}</li>)}
               </ul>
-              <a class={`btn ${plan.featured ? 'btn--prominent' : 'btn--tinted'} btn--block`} href={signedIn ? '/app' : `/sign-up?plan=${plan.id}`}>
+              <a class={`btn ${plan.featured ? 'btn--prominent' : 'btn--tinted'} btn--block`} href={plan.id === 'franchise' && franchiseContact ? franchiseContact : signedIn ? '/app' : `/sign-up?plan=${plan.id}`}>
                 {plan.cta}
               </a>
             </article>

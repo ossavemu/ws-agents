@@ -134,6 +134,9 @@ owner's Inicio, without the "Vincular WhatsApp" button; reactivating works.
 
 Known gaps:
 
-- Payments (by design). "Escríbenos para activar tu plan" has no contact channel yet,
-  and the landing's "Franquicias · Hablemos" button goes to sign-up.
+- Payments (by design). Contact goes to Clientfy's sales WhatsApp (`SALES_WHATSAPP`,
+  a wa.me link with the message written): "Activar mi plan" / "Reactivar" on an expired
+  or paused direct business, "Pedir más sesiones" and the paused-franchise notice on
+  `/franquicia`, and the landing's "Franquicias · Hablemos". Empty hides the buttons
+  (the landing button falls back to sign-up).
 - Moving a shop between franchises, removing a shop from a franchise.

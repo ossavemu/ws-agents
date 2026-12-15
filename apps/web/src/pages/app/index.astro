@@ -6,6 +6,7 @@ import { appointments, contacts, franchises, messages, waSessions } from '@ws-ag
 import { and, count, desc, eq, gte } from 'drizzle-orm'
 import Icon from '../../components/Icon.astro'
 import AppShell from '../../layouts/AppShell.astro'
+import { salesLink } from '../../lib/contact.ts'
 import { sessionState } from '../../lib/daemon.ts'
 import { requireBusiness } from '../../lib/roles.ts'
 import { getDb } from '../../lib/server.ts'
@@ -56,6 +57,14 @@ const [[clientCount], [todayMessages], upcoming, recent, franchise] = await Prom
 ])
 const access = accessOf(business, franchise, now)
 
+const contact =
+  access.source === 'direct' && (access.state === 'expired' || access.state === 'suspended')
+    ? salesLink(
+        access.state === 'expired'
+          ? `Hola, quiero activar el plan de Clientfy para ${business.name}.`
+          : `Hola, quiero reactivar Clientfy para ${business.name}.`,
+      )
+    : null
 // A suspended business cannot start a WhatsApp session (the daemon answers 403).
 const suspended = access.state === 'suspended'
 const live = status === 'open' && business.botEnabled
@@ -122,6 +131,7 @@ const detail = !daemonOnline
         )}
         {access.state === 'active' && <p class="t-subhead muted">{business.assistantName} responde todos los mensajes de tu número.</p>}
         {access.state === 'expired' && <p class="t-subhead">Terminó tu prueba: {business.assistantName} ya no responde. Escríbenos para activar tu plan.</p>}
+        {contact && <a class="btn btn--prominent btn--block" href={contact} target="_blank" rel="noopener"><Icon name="message" />{access.state === 'expired' ? 'Activar mi plan' : 'Reactivar'}</a>}
         {access.state === 'suspended' && <p class="t-subhead">{business.assistantName} no está respondiendo. Escríbenos para reactivarla.</p>}
       </section>
     )}
