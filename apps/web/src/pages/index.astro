@@ -1,0 +1,39 @@
+---
+import Icon from '../components/Icon.astro'
+import Base from '../layouts/Base.astro'
+
+const signedIn = Boolean(Astro.locals.auth().userId)
+---
+<Base title="Clientfy · Tu tienda atiende sola por WhatsApp">
+  <main class="screen" style="padding-top: max(env(safe-area-inset-top), 48px);">
+    <div class="stack" style="gap: var(--space-6);">
+      <div class="stack-sm">
+        <p class="t-headline" style="color: var(--accent-text);">Clientfy</p>
+        <h1 class="t-large-title" style="font-weight:700;">Tu tienda atiende sola por WhatsApp</h1>
+        <p class="t-body muted">
+          Un asistente con nombre propio que responde a tus clientes, les cuenta qué vendes y les agenda citas,
+          mientras tú atiendes el mostrador.
+        </p>
+      </div>
+      <div class="form-actions">
+        {signedIn ? (
+          <a class="btn btn--prominent btn--block" href="/app">Ir a mi tienda</a>
+        ) : (
+          <>
+            <a class="btn btn--prominent btn--block" href="/sign-up">Crear mi asistente</a>
+            <a class="btn btn--tinted btn--block" href="/sign-in">Ya tengo cuenta</a>
+          </>
+        )}
+      </div>
+      <section aria-labelledby="como">
+        <h2 id="como" class="list-section-header">Cómo funciona</h2>
+        <div class="list">
+          <div class="list-row"><span class="row"><Icon name="bot" /><span>Cuéntale qué vendes, tus precios y tu horario</span></span></div>
+          <div class="list-row"><span class="row"><Icon name="phone" /><span>Vincula tu WhatsApp con un código, desde el mismo celular</span></span></div>
+          <div class="list-row"><span class="row"><Icon name="message" /><span>Tu asistente responde; tú puedes tomar cualquier chat cuando quieras</span></span></div>
+          <div class="list-row"><span class="row"><Icon name="calendar" /><span>Tus clientes reservan en tu agenda, sin apps extra</span></span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</Base>

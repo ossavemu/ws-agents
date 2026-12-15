@@ -1,0 +1,157 @@
+---
+import { digitsOnly, formatPhone, isValidPhone } from '@ws-agents/core/phone'
+import { businesses } from '@ws-agents/core/schema'
+import { eq } from 'drizzle-orm'
+import AppShell from '../../layouts/AppShell.astro'
+import { getDb, requireBusiness } from '../../lib/server.ts'
+import { field } from '../../lib/text.ts'
+
+let business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+const TONES = [
+  { value: 'cercano', label: 'Cercano' },
+  { value: 'formal', label: 'Formal' },
+  { value: 'divertido', label: 'Alegre' },
+]
+const ZONES = [
+  'America/Bogota', 'America/Mexico_City', 'America/Lima', 'America/Guayaquil', 'America/Caracas',
+  'America/Santiago', 'America/Argentina/Buenos_Aires', 'America/Panama', 'America/New_York', 'Europe/Madrid',
+]
+
+let notice = ''
+let tone: 'ok' | 'error' = 'ok'
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  if (field(form, '_action', 20) === 'toggle') {
+    const botEnabled = !business.botEnabled
+    await getDb().update(businesses).set({ botEnabled, updatedAt: Date.now() }).where(eq(businesses.id, business.id))
+    business = { ...business, botEnabled }
+    notice = botEnabled ? `${business.assistantName} vuelve a responder.` : `${business.assistantName} quedó en pausa.`
+  } else {
+    const ownerPhone = digitsOnly(field(form, 'ownerPhone', 40))
+    const patch = {
+      name: field(form, 'name', 120) || business.name,
+      assistantName: field(form, 'assistantName', 60) || 'Asistente',
+      tone: TONES.some((item) => item.value === field(form, 'tone', 20)) ? field(form, 'tone', 20) : business.tone,
+      description: field(form, 'description'),
+      offering: field(form, 'offering', 6000),
+      hours: field(form, 'hours', 500),
+      address: field(form, 'address', 300),
+      extraInstructions: field(form, 'extraInstructions', 3000),
+      timezone: ZONES.includes(field(form, 'timezone', 60)) ? field(form, 'timezone', 60) : business.timezone,
+      ownerPhone,
+      updatedAt: Date.now(),
+    }
+    if (ownerPhone && !isValidPhone(ownerPhone)) {
+      notice = 'Tu WhatsApp personal necesita el código del país.'
+      tone = 'error'
+    } else {
+      await getDb().update(businesses).set(patch).where(eq(businesses.id, business.id))
+      business = { ...business, ...patch }
+      notice = 'Guardado. Las próximas respuestas ya usan estos datos.'
+    }
+  }
+}
+---
+<AppShell title="Asistente" tab="asistente" subtitle={`Así responde ${business.assistantName} a tus clientes.`}>
+  <div class="stack">
+    {notice && <p class="notice" data-tone={tone} role="status">{notice}</p>}
+
+    <form method="post" class="list">
+      <input type="hidden" name="_action" value="toggle" />
+      <div class="switch-row">
+        <span class="grow">
+          <span class="t-body" style="display:block">Responder automáticamente</span>
+          <span class="t-footnote muted">{business.botEnabled ? 'Encendido en todos los chats.' : 'En pausa. Nadie recibe respuestas automáticas.'}</span>
+        </span>
+        <button class="switch" type="submit" role="switch" aria-checked={business.botEnabled ? 'true' : 'false'} aria-label="Responder automáticamente"></button>
+      </div>
+    </form>
+
+    <form method="post" class="stack">
+      <input type="hidden" name="_action" value="save" />
+      <h2 class="list-section-header">Personalidad</h2>
+      <div class="list">
+        <div class="form-row">
+          <label for="assistantName">Nombre</label>
+          <input class="field" id="assistantName" name="assistantName" value={business.assistantName} />
+        </div>
+        <fieldset class="form-row" style="border:0; margin:0;">
+          <legend class="t-footnote muted" style="font-weight:600; padding:0; margin-bottom:6px;">Tono</legend>
+          <div class="segmented" style="justify-self:start;">
+            {TONES.map((item) => (
+              <label style="position:relative;">
+                <input class="visually-hidden tone-input" type="radio" name="tone" value={item.value} checked={business.tone === item.value} />
+                <span class="tone-pill">{item.label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div class="form-row">
+          <label for="extraInstructions">Instrucciones extra</label>
+          <textarea class="field" id="extraInstructions" name="extraInstructions" placeholder="Ej. Ofrece siempre el combo del día. No hagas descuentos.">{business.extraInstructions}</textarea>
+        </div>
+      </div>
+
+      <h2 class="list-section-header">Tu negocio</h2>
+      <div class="list">
+        <div class="form-row">
+          <label for="name">Nombre del negocio</label>
+          <input class="field" id="name" name="name" required value={business.name} />
+        </div>
+        <div class="form-row">
+          <label for="description">¿Qué hace tu negocio?</label>
+          <textarea class="field" id="description" name="description">{business.description}</textarea>
+        </div>
+        <div class="form-row">
+          <label for="offering">Productos o servicios, con precios</label>
+          <textarea class="field" id="offering" name="offering" rows="7">{business.offering}</textarea>
+          <p class="hint">{business.assistantName} solo da precios que estén aquí.</p>
+        </div>
+        <div class="form-row">
+          <label for="hours">Horario de atención</label>
+          <input class="field" id="hours" name="hours" value={business.hours} />
+        </div>
+        <div class="form-row">
+          <label for="address">Dirección</label>
+          <input class="field" id="address" name="address" value={business.address} />
+        </div>
+      </div>
+
+      <h2 class="list-section-header">Avisos</h2>
+      <div class="list">
+        <div class="form-row">
+          <label for="ownerPhone">Tu WhatsApp personal</label>
+          <input class="field" id="ownerPhone" name="ownerPhone" type="tel" inputmode="tel" value={formatPhone(business.ownerPhone)} placeholder="+57 300 000 0000" />
+          <p class="hint">Aquí te avisamos de cada reserva nueva.</p>
+        </div>
+        <div class="form-row">
+          <label for="timezone">Zona horaria</label>
+          <select class="field" id="timezone" name="timezone">
+            {ZONES.map((zone) => <option value={zone} selected={zone === business.timezone}>{zone.replace('America/', '').replace('Europe/', '').replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+      </div>
+      <button class="btn btn--prominent btn--block" type="submit">Guardar cambios</button>
+    </form>
+  </div>
+</AppShell>
+
+<style>
+  .tone-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border-radius: 7px;
+    font: 500 var(--text-subhead) / 1 var(--font);
+    cursor: pointer;
+  }
+  .tone-input:checked + .tone-pill {
+    background: var(--segment-selected);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 3px 8px rgba(0, 0, 0, 0.06);
+  }
+  .tone-input:focus-visible + .tone-pill { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>

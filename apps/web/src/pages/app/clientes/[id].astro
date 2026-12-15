@@ -1,0 +1,125 @@
+---
+import { describeInstant } from '@ws-agents/core/booking'
+import { appointments, contacts, messages } from '@ws-agents/core/schema'
+import { and, desc, eq } from 'drizzle-orm'
+import AppShell from '../../../layouts/AppShell.astro'
+import { getDb, requireBusiness } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
+
+const business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+const db = getDb()
+const id = Astro.params.id ?? ''
+const owned = and(eq(contacts.id, id), eq(contacts.businessId, business.id))
+let contact = await db.query.contacts.findFirst({ where: owned })
+if (!contact) {
+  return Astro.redirect('/app/clientes')
+}
+
+const FOREVER = Date.parse('2999-01-01T00:00:00Z')
+let saved = ''
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  const action = field(form, '_action', 20)
+  const now = Date.now()
+  if (action === 'delete') {
+    await db.delete(contacts).where(owned)
+    return Astro.redirect('/app/clientes')
+  }
+  if (action === 'pause') {
+    await db.update(contacts).set({ botPausedUntil: FOREVER, updatedAt: now }).where(owned)
+  } else if (action === 'resume') {
+    await db.update(contacts).set({ botPausedUntil: null, updatedAt: now }).where(owned)
+  } else {
+    await db.update(contacts).set({ name: field(form, 'name', 120), notes: field(form, 'notes', 4000), updatedAt: now }).where(owned)
+    saved = 'Cambios guardados.'
+  }
+  contact = (await db.query.contacts.findFirst({ where: owned }))!
+}
+
+const [thread, bookings] = await Promise.all([
+  db.select().from(messages).where(eq(messages.contactId, contact.id)).orderBy(desc(messages.createdAt)).limit(60),
+  db.select().from(appointments).where(and(eq(appointments.businessId, business.id), eq(appointments.contactId, contact.id))).orderBy(desc(appointments.startsAt)).limit(10),
+])
+thread.reverse()
+const displayName = contact.name || contact.pushName || (contact.phone ? `+${contact.phone}` : 'Cliente')
+const paused = contact.botPausedUntil !== null && contact.botPausedUntil > Date.now()
+const pausedForever = paused && (contact.botPausedUntil ?? 0) >= FOREVER
+const authorLabel = { customer: displayName, assistant: business.assistantName, owner: 'Tú' } as const
+const time = (value: number) => new Intl.DateTimeFormat('es-CO', { timeZone: business.timezone, hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }).format(value)
+---
+<AppShell title={displayName} tab="clientes" back={{ href: '/app/clientes', label: 'Clientes' }}
+  subtitle={contact.phone ? `+${contact.phone}` : undefined}>
+  <div class="stack">
+    {saved && <p class="notice" data-tone="ok" role="status">{saved}</p>}
+
+    <div class="list">
+      <form method="post" class="switch-row">
+        <span class="grow">
+          <span class="t-body" style="display:block">{business.assistantName} responde en este chat</span>
+          <span class="t-footnote muted">
+            {paused ? (pausedForever ? 'Apagado. Tú atiendes este chat.' : 'En pausa porque escribiste tú hace poco.') : 'Encendido.'}
+          </span>
+        </span>
+        <input type="hidden" name="_action" value={paused ? 'resume' : 'pause'} />
+        <button class="switch" type="submit" role="switch" aria-checked={paused ? 'false' : 'true'}
+          aria-label={`${business.assistantName} responde en este chat`}></button>
+      </form>
+      {contact.phone && (
+        <a class="list-row" href={`https://wa.me/${contact.phone}`} target="_blank" rel="noopener">Abrir chat en WhatsApp</a>
+      )}
+    </div>
+
+    <form method="post" class="stack">
+      <div class="list">
+        <div class="form-row">
+          <label for="name">Nombre</label>
+          <input class="field" id="name" name="name" value={contact.name} placeholder={contact.pushName || 'Nombre del cliente'} />
+        </div>
+        <div class="form-row">
+          <label for="notes">Notas</label>
+          <textarea class="field" id="notes" name="notes" placeholder="Ej. Prefiere entrega en la tarde. Paga con transferencia.">{contact.notes}</textarea>
+          <p class="hint">Solo las ves tú.</p>
+        </div>
+      </div>
+      <button class="btn btn--tinted btn--block" type="submit" name="_action" value="save">Guardar</button>
+    </form>
+
+    {bookings.length > 0 && (
+      <section aria-labelledby="sus-citas">
+        <h2 id="sus-citas" class="list-section-header">Citas</h2>
+        <div class="list">
+          {bookings.map((item) => (
+            <div class="list-row">
+              <span>{describeInstant(item.startsAt, business.timezone)}</span>
+              <span class="badge">{item.status === 'booked' ? 'Reservada' : 'Cancelada'}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    )}
+
+    <section aria-labelledby="conversacion" class="stack-sm">
+      <h2 id="conversacion" class="list-section-header">Conversación</h2>
+      {thread.length === 0 ? (
+        <p class="t-subhead muted center">Sin mensajes todavía.</p>
+      ) : (
+        <div class="thread">
+          {thread.map((message) => (
+            <p class="bubble" data-author={message.author}>
+              {message.body}
+              <span class="meta">{authorLabel[message.author]} · {time(message.createdAt)}</span>
+            </p>
+          ))}
+        </div>
+      )}
+    </section>
+
+    <form method="post" onsubmit="return confirm('¿Borrar este cliente y su conversación? No se puede deshacer.')">
+      <input type="hidden" name="_action" value="delete" />
+      <button class="btn btn--plain btn--block" type="submit" style="color: var(--red);">Borrar cliente</button>
+    </form>
+  </div>
+</AppShell>

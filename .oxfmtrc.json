@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "semi": false,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "ignorePatterns": ["pnpm-lock.yaml", "packages/core/migrations/**", "apps/web/src/styles/apple.css", "**/*.astro"]
+}

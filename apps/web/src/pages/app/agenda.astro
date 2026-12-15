@@ -1,0 +1,191 @@
+---
+import { describeInstant, localDate, minuteLabel, weekdayName } from '@ws-agents/core/booking'
+import { newId } from '@ws-agents/core/db'
+import { formatPhone } from '@ws-agents/core/phone'
+import { appointments, availability, businesses } from '@ws-agents/core/schema'
+import { and, eq, gte } from 'drizzle-orm'
+import Icon from '../../components/Icon.astro'
+import AppShell from '../../layouts/AppShell.astro'
+import { trySend } from '../../lib/daemon.ts'
+import { env, getDb, requireBusiness } from '../../lib/server.ts'
+import { field } from '../../lib/text.ts'
+
+let business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+const db = getDb()
+const WEEK = [1, 2, 3, 4, 5, 6, 0]
+const SLOT_OPTIONS = [15, 20, 30, 45, 60, 90, 120]
+
+function toMinute(value: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value)
+  if (!match) return null
+  const minute = Number(match[1]) * 60 + Number(match[2])
+  return minute >= 0 && minute <= 24 * 60 ? minute : null
+}
+
+let notice = ''
+let tone: 'ok' | 'error' = 'ok'
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  const action = field(form, '_action', 20)
+  if (action === 'cancel') {
+    const id = field(form, 'id', 64)
+    const item = await db.query.appointments.findFirst({ where: and(eq(appointments.id, id), eq(appointments.businessId, business.id)) })
+    if (item && item.status === 'booked') {
+      await db.update(appointments).set({ status: 'cancelled' }).where(eq(appointments.id, id))
+      const sent = await trySend(business.id, item.customerPhone,
+        `Hola ${item.customerName}, tu cita en ${business.name} del ${describeInstant(item.startsAt, business.timezone)} fue cancelada. Si quieres, reserva otro horario aquí: ${env('PUBLIC_APP_URL', Astro.url.origin)}/r/${business.slug}`)
+      notice = sent ? 'Cita cancelada. Le avisamos al cliente por WhatsApp.' : 'Cita cancelada. No pudimos avisarle por WhatsApp; escríbele tú.'
+    }
+  } else if (action === 'hours') {
+    const rows: { id: string; businessId: string; weekday: number; startMinute: number; endMinute: number }[] = []
+    let invalid = false
+    for (const weekday of WEEK) {
+      if (form.get(`open-${weekday}`) !== 'on') continue
+      for (const part of [1, 2]) {
+        const start = toMinute(field(form, `start-${weekday}-${part}`, 5))
+        const end = toMinute(field(form, `end-${weekday}-${part}`, 5))
+        if (start === null && end === null) continue
+        if (start === null || end === null || end <= start) {
+          invalid = true
+          continue
+        }
+        rows.push({ id: newId(), businessId: business.id, weekday, startMinute: start, endMinute: end })
+      }
+    }
+    const slotMinutes = Number(field(form, 'slotMinutes', 4))
+    const bookingEnabled = form.get('bookingEnabled') === 'on'
+    if (invalid || !SLOT_OPTIONS.includes(slotMinutes)) {
+      notice = 'Revisa los horarios: cada franja necesita inicio y fin, y el fin va después del inicio.'
+      tone = 'error'
+    } else {
+      await db.delete(availability).where(eq(availability.businessId, business.id))
+      if (rows.length > 0) await db.insert(availability).values(rows)
+      await db.update(businesses).set({ slotMinutes, bookingEnabled, updatedAt: Date.now() }).where(eq(businesses.id, business.id))
+      business = { ...business, slotMinutes, bookingEnabled }
+      notice = 'Horario guardado.'
+    }
+  }
+}
+
+const now = Date.now()
+const [upcoming, windows] = await Promise.all([
+  db.select().from(appointments)
+    .where(and(eq(appointments.businessId, business.id), eq(appointments.status, 'booked'), gte(appointments.endsAt, now)))
+    .orderBy(appointments.startsAt).limit(100),
+  db.select().from(availability).where(eq(availability.businessId, business.id)),
+])
+const byDay = new Map<string, typeof upcoming>()
+for (const item of upcoming) {
+  const key = localDate(item.startsAt, business.timezone)
+  byDay.set(key, [...(byDay.get(key) ?? []), item])
+}
+const bookingUrl = `${env('PUBLIC_APP_URL', Astro.url.origin).replace(/\/$/, '')}/r/${business.slug}`
+const time = (value: number) => describeInstant(value, business.timezone).split(', ')[1]
+---
+<AppShell title="Agenda" tab="agenda">
+  <div class="stack">
+    {notice && <p class="notice" data-tone={tone} role="status">{notice}</p>}
+
+    <section class="card stack-sm" aria-labelledby="enlace">
+      <h2 id="enlace" class="t-headline">Tu página de reservas</h2>
+      <p class="t-subhead muted">Compártela en tu estado o tus redes. {business.assistantName} también la envía cuando alguien pide cita.</p>
+      <p class="t-footnote truncate"><a href={bookingUrl} target="_blank" rel="noopener">{bookingUrl}</a></p>
+      <div class="row">
+        <button class="btn btn--tinted grow" type="button" id="share" data-url={bookingUrl} data-title={business.name}><Icon name="share" size={20} />Compartir</button>
+        <button class="btn btn--tinted grow" type="button" id="copy" data-url={bookingUrl}><Icon name="link" size={20} />Copiar</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="proximas">
+      <h2 id="proximas" class="list-section-header">Próximas citas</h2>
+      {upcoming.length === 0 ? (
+        <div class="list"><div class="empty"><Icon name="calendar" size={32} /><p class="t-headline">Sin citas por ahora</p><p class="t-subhead muted">Cuando alguien reserve, aparecerá aquí.</p></div></div>
+      ) : (
+        [...byDay.entries()].map(([, items]) => (
+          <div class="stack-sm" style="margin-bottom: var(--space-4);">
+            <p class="t-footnote muted first-cap" style="padding-left: var(--space-4);">{describeInstant(items[0]!.startsAt, business.timezone).split(',')[0]}</p>
+            <div class="list" style="margin:0;">
+              {items.map((item) => (
+                <div class="list-row">
+                  <span class="t-headline" style="width:56px">{time(item.startsAt)}</span>
+                  <span class="grow">
+                    <span class="t-body truncate" style="display:block">{item.customerName}</span>
+                    <span class="t-footnote muted">{formatPhone(item.customerPhone)}{item.note ? ` · ${item.note}` : ''}</span>
+                  </span>
+                  <form method="post" onsubmit="return confirm('¿Cancelar esta cita? Le avisaremos al cliente.')">
+                    <input type="hidden" name="_action" value="cancel" />
+                    <input type="hidden" name="id" value={item.id} />
+                    <button class="btn btn--plain" type="submit" style="color: var(--red);">Cancelar</button>
+                  </form>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+    </section>
+
+    <form method="post" aria-labelledby="horario">
+      <input type="hidden" name="_action" value="hours" />
+      <h2 id="horario" class="list-section-header">Horario para citas</h2>
+      <div class="list">
+        <label class="switch-row">
+          <span>Aceptar reservas</span>
+          <input type="checkbox" name="bookingEnabled" checked={business.bookingEnabled} style="width:24px;height:24px;accent-color: var(--accent-fill);" />
+        </label>
+        <div class="form-row">
+          <label for="slotMinutes">Duración de cada cita</label>
+          <select class="field" id="slotMinutes" name="slotMinutes">
+            {SLOT_OPTIONS.map((value) => <option value={value} selected={value === business.slotMinutes}>{value} minutos</option>)}
+          </select>
+        </div>
+      </div>
+      <div class="list hours-grid">
+        {WEEK.map((weekday) => {
+          const day = windows.filter((window) => window.weekday === weekday).sort((a, b) => a.startMinute - b.startMinute)
+          return (
+            <fieldset class="stack-sm" style="border:0; margin:0; padding: var(--space-3) var(--space-4); border-top: 0.5px solid var(--separator);">
+              <legend class="visually-hidden">{weekdayName(weekday)}</legend>
+              <label class="spread">
+                <span class="t-body" style="text-transform: capitalize;">{weekdayName(weekday)}</span>
+                <input type="checkbox" name={`open-${weekday}`} checked={day.length > 0} style="width:24px;height:24px;accent-color: var(--accent-fill);" aria-label={`Abierto el ${weekdayName(weekday)}`} />
+              </label>
+              {[1, 2].map((part) => (
+                <div class="row">
+                  <input class="field" type="time" step="900" name={`start-${weekday}-${part}`} value={day[part - 1] ? minuteLabel(day[part - 1]!.startMinute) : ''} aria-label={`Inicio franja ${part}, ${weekdayName(weekday)}`} />
+                  <span class="muted">a</span>
+                  <input class="field" type="time" step="900" name={`end-${weekday}-${part}`} value={day[part - 1] ? minuteLabel(day[part - 1]!.endMinute) : ''} aria-label={`Fin franja ${part}, ${weekdayName(weekday)}`} />
+                </div>
+              ))}
+            </fieldset>
+          )
+        })}
+      </div>
+      <p class="t-footnote muted" style="padding: 0 var(--space-4) var(--space-3);">Usa la segunda franja para dejar libre la hora del almuerzo. Zona horaria: {business.timezone}.</p>
+      <button class="btn btn--prominent btn--block" type="submit">Guardar horario</button>
+    </form>
+  </div>
+</AppShell>
+
+<script>
+  const share = document.getElementById('share') as HTMLButtonElement
+  const copy = document.getElementById('copy') as HTMLButtonElement
+  share.addEventListener('click', async () => {
+    const url = share.dataset.url!
+    if (navigator.share) {
+      await navigator.share({ title: `Reserva en ${share.dataset.title}`, url }).catch(() => undefined)
+    } else {
+      copy.click()
+    }
+  })
+  copy.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(copy.dataset.url!)
+    const label = copy.lastChild!
+    const before = label.textContent
+    label.textContent = 'Copiado'
+    setTimeout(() => (label.textContent = before), 1600)
+  })
+</script>

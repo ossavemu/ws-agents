@@ -1,0 +1,32 @@
+---
+import { describeInstant } from '@ws-agents/core/booking'
+import { appointments, businesses } from '@ws-agents/core/schema'
+import { and, eq } from 'drizzle-orm'
+import Icon from '../../../components/Icon.astro'
+import Base from '../../../layouts/Base.astro'
+import { getDb } from '../../../lib/server.ts'
+
+const db = getDb()
+const business = await db.query.businesses.findFirst({ where: eq(businesses.slug, Astro.params.slug ?? '') })
+const id = Astro.url.searchParams.get('id') ?? ''
+const booking = business
+  ? await db.query.appointments.findFirst({ where: and(eq(appointments.id, id), eq(appointments.businessId, business.id)) })
+  : undefined
+if (!business || !booking) {
+  return Astro.redirect(business ? `/r/${business.slug}` : '/')
+}
+---
+<Base title={`Cita confirmada · ${business.name}`}>
+  <main class="screen" style="padding-top: max(env(safe-area-inset-top), 48px);">
+    <div class="stack">
+      <div class="ticket" role="status">
+        <span class="row" style="color: var(--live);"><Icon name="check" size={28} /><span class="t-headline">Cita confirmada</span></span>
+        <h1 class="t-title-2" style="font-weight:700;">{describeInstant(booking.startsAt, business.timezone)}</h1>
+        <p class="t-body">{business.name}</p>
+        {business.address && <p class="t-subhead muted">{business.address}</p>}
+        <p class="t-subhead muted">A nombre de {booking.customerName}. Te enviamos la confirmación por WhatsApp.</p>
+      </div>
+      <a class="btn btn--tinted btn--block" href={`/r/${business.slug}`}>Reservar otra cita</a>
+    </div>
+  </main>
+</Base>

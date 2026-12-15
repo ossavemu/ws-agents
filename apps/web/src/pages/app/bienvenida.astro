@@ -1,0 +1,86 @@
+---
+import { digitsOnly, isValidPhone } from '@ws-agents/core/phone'
+import Base from '../../layouts/Base.astro'
+import { createBusiness, findBusiness, userId } from '../../lib/server.ts'
+import { field } from '../../lib/text.ts'
+
+const owner = userId(Astro)
+if (await findBusiness(owner)) {
+  return Astro.redirect('/app')
+}
+
+let error = ''
+const values: Record<string, string> = {}
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  for (const name of ['name', 'description', 'offering', 'hours', 'address', 'ownerPhone', 'assistantName']) {
+    values[name] = field(form, name, name === 'offering' ? 6000 : 2000)
+  }
+  if (!values.name) {
+    error = 'Escribe el nombre de tu negocio.'
+  } else if (values.ownerPhone && !isValidPhone(values.ownerPhone)) {
+    error = 'Escribe tu WhatsApp con el código del país, por ejemplo 57 300 000 0000.'
+  } else {
+    await createBusiness(owner, {
+      name: values.name,
+      description: values.description ?? '',
+      offering: values.offering ?? '',
+      hours: values.hours ?? '',
+      address: values.address ?? '',
+      ownerPhone: digitsOnly(values.ownerPhone ?? ''),
+      assistantName: values.assistantName || 'Asistente',
+    })
+    return Astro.redirect('/app/whatsapp')
+  }
+}
+---
+<Base title="Tu negocio · Clientfy">
+  <main class="screen" style="padding-top: max(env(safe-area-inset-top), 24px);">
+    <header class="page-header">
+      <p class="t-subhead muted">Paso 1 de 2</p>
+      <h1 class="t-large-title">Cuéntanos de tu negocio</h1>
+      <p class="t-subhead muted">Tu asistente usará esto para responder. Puedes cambiarlo cuando quieras.</p>
+    </header>
+    <form method="post" class="stack">
+      {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+      <div class="list">
+        <div class="form-row">
+          <label for="name">Nombre del negocio</label>
+          <input class="field" id="name" name="name" required autocomplete="organization" value={values.name} placeholder="Ej. Panadería La Espiga" />
+        </div>
+        <div class="form-row">
+          <label for="description">¿Qué hace tu negocio?</label>
+          <textarea class="field" id="description" name="description" placeholder="Ej. Panadería de barrio con pan artesanal y tortas por encargo.">{values.description}</textarea>
+        </div>
+        <div class="form-row">
+          <label for="offering">Productos o servicios, con precios</label>
+          <textarea class="field" id="offering" name="offering" rows="5" placeholder={'Ej.\nPan francés: $500\nTorta de chocolate (8 porciones): $25.000\nDomicilio en el barrio: gratis'}>{values.offering}</textarea>
+          <p class="hint">Escríbelo como se lo dirías a un cliente. El asistente no inventa precios que no estén aquí.</p>
+        </div>
+        <div class="form-row">
+          <label for="hours">Horario</label>
+          <input class="field" id="hours" name="hours" value={values.hours} placeholder="Ej. Lunes a sábado de 6 a.m. a 8 p.m." />
+        </div>
+        <div class="form-row">
+          <label for="address">Dirección</label>
+          <input class="field" id="address" name="address" autocomplete="street-address" value={values.address} placeholder="Ej. Calle 10 # 20-30, Barrio Centro" />
+        </div>
+      </div>
+      <div class="list">
+        <div class="form-row">
+          <label for="assistantName">Nombre de tu asistente</label>
+          <input class="field" id="assistantName" name="assistantName" value={values.assistantName} placeholder="Ej. Lucía" />
+          <p class="hint">Así se presentará con tus clientes.</p>
+        </div>
+        <div class="form-row">
+          <label for="ownerPhone">Tu WhatsApp personal (opcional)</label>
+          <input class="field" id="ownerPhone" name="ownerPhone" type="tel" inputmode="tel" autocomplete="tel" value={values.ownerPhone} placeholder="57 300 000 0000" />
+          <p class="hint">Te avisaremos ahí cuando alguien reserve una cita.</p>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn--prominent btn--block" type="submit">Continuar</button>
+      </div>
+    </form>
+  </main>
+</Base>

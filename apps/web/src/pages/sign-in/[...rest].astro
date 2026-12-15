@@ -1,0 +1,9 @@
+---
+import { SignIn } from '@clerk/astro/components'
+import Base from '../../layouts/Base.astro'
+---
+<Base title="Entrar · Clientfy">
+  <main class="screen" style="display:grid; place-items:center; min-height:100dvh; padding-block: var(--space-6);">
+    <SignIn path="/sign-in" />
+  </main>
+</Base>

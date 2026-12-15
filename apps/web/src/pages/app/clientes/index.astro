@@ -1,0 +1,96 @@
+---
+import { newId } from '@ws-agents/core/db'
+import { digitsOnly, isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { contacts } from '@ws-agents/core/schema'
+import { and, desc, eq, like, or } from 'drizzle-orm'
+import Icon from '../../../components/Icon.astro'
+import AppShell from '../../../layouts/AppShell.astro'
+import { getDb, requireBusiness } from '../../../lib/server.ts'
+import { field, initials, timeAgo } from '../../../lib/text.ts'
+
+const business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+const db = getDb()
+
+let error = ''
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData()
+  const name = field(form, 'name', 120)
+  const phone = digitsOnly(field(form, 'phone', 40))
+  if (!name || !isValidPhone(phone)) {
+    error = 'Escribe un nombre y un número con código de país.'
+  } else {
+    const existing = await db.query.contacts.findFirst({
+      where: and(eq(contacts.businessId, business.id), eq(contacts.phone, phone)),
+    })
+    if (existing) {
+      return Astro.redirect(`/app/clientes/${existing.id}`)
+    }
+    const id = newId()
+    const now = Date.now()
+    await db.insert(contacts).values({ id, businessId: business.id, name, phone, jid: phoneToJid(phone), createdAt: now, updatedAt: now })
+    return Astro.redirect(`/app/clientes/${id}`)
+  }
+}
+
+const query = (Astro.url.searchParams.get('q') ?? '').trim().slice(0, 80)
+const pattern = `%${query.replace(/[%_]/g, '')}%`
+const rows = await db
+  .select()
+  .from(contacts)
+  .where(
+    query
+      ? and(eq(contacts.businessId, business.id), or(like(contacts.name, pattern), like(contacts.pushName, pattern), like(contacts.phone, pattern)))
+      : eq(contacts.businessId, business.id),
+  )
+  .orderBy(desc(contacts.lastMessageAt), desc(contacts.createdAt))
+  .limit(200)
+const now = Date.now()
+---
+<AppShell title="Clientes" tab="clientes">
+  <div class="stack">
+    <form method="get" role="search">
+      <label class="visually-hidden" for="q">Buscar clientes</label>
+      <input class="field" id="q" name="q" type="search" value={query} placeholder="Buscar por nombre o número" />
+    </form>
+
+    {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+
+    <div class="list">
+      {rows.length === 0 ? (
+        <div class="empty">
+          <Icon name="users" size={32} />
+          <p class="t-headline">{query ? 'Nadie con ese nombre o número' : 'Todavía no hay clientes'}</p>
+          <p class="t-subhead muted">{query ? 'Prueba con otra búsqueda.' : 'Aparecerán solos cuando te escriban por WhatsApp.'}</p>
+        </div>
+      ) : (
+        rows.map((contact) => {
+          const name = contact.name || contact.pushName || (contact.phone ? `+${contact.phone}` : 'Cliente')
+          const paused = contact.botPausedUntil !== null && contact.botPausedUntil > now
+          return (
+            <a class="list-row" href={`/app/clientes/${contact.id}`}>
+              <span class="avatar" aria-hidden="true">{initials(name)}</span>
+              <span class="grow">
+                <span class="t-body truncate" style="display:block">{name}</span>
+                <span class="t-footnote muted">{contact.phone ? `+${contact.phone}` : 'Sin número'}{contact.lastMessageAt ? ` · ${timeAgo(contact.lastMessageAt, now)}` : ''}</span>
+              </span>
+              {paused && <span class="badge">Atiendes tú</span>}
+              <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+            </a>
+          )
+        })
+      )}
+    </div>
+
+    <details class="card">
+      <summary class="t-headline" style="cursor:pointer; min-height:44px; display:flex; align-items:center; gap: var(--space-2);"><Icon name="plus" size={20} />Agregar cliente</summary>
+      <form method="post" class="stack" style="margin-top: var(--space-3);">
+        <input class="field" name="name" required placeholder="Nombre" autocomplete="name" aria-label="Nombre" />
+        <input class="field" name="phone" required type="tel" inputmode="tel" placeholder="+57 300 000 0000" aria-label="Número de WhatsApp" />
+        <button class="btn btn--prominent btn--block" type="submit">Guardar cliente</button>
+      </form>
+    </details>
+  </div>
+</AppShell>

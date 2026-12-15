@@ -1,0 +1,111 @@
+import { timingSafeEqual } from 'node:crypto'
+import type { HealthResponse, PairingCodeRequest, SendRequest } from '@ws-agents/core/daemon-api'
+import { isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { Hono } from 'hono'
+import { streamSSE } from 'hono/streaming'
+import type { Logger } from 'pino'
+import { NotFoundError } from '../sessions/manager.ts'
+import type { SessionManager } from '../sessions/manager.ts'
+
+function sameSecret(given: string, expected: string): boolean {
+  const a = Buffer.from(given)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+const BUSINESS_ID = /^[A-Za-z0-9-]{1,64}$/
+
+/** Internal API. Only the web app calls it, with the shared secret; never expose it without one. */
+export function createApp(input: { manager: SessionManager; secret: string; logger: Logger; startedAt: number }) {
+  const { manager, secret, logger } = input
+  const app = new Hono()
+
+  app.use('/v1/*', async (c, next) => {
+    const header = c.req.header('authorization') ?? ''
+    const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
+    if (!sameSecret(token, secret)) {
+      return c.json({ error: 'unauthorized' }, 401)
+    }
+    await next()
+  })
+
+  app.use('/v1/sessions/:businessId/*', async (c, next) => {
+    if (!BUSINESS_ID.test(c.req.param('businessId') ?? '')) {
+      return c.json({ error: 'invalid business id' }, 400)
+    }
+    await next()
+  })
+
+  app.onError((error, c) => {
+    if (error instanceof NotFoundError) {
+      return c.json({ error: error.message }, 404)
+    }
+    logger.error({ err: error, path: c.req.path }, 'request failed')
+    return c.json({ error: error.message || 'internal error' }, 500)
+  })
+
+  app.get('/v1/health', (c) => {
+    const stats = manager.stats()
+    const body: HealthResponse = {
+      ok: true,
+      ...stats,
+      rssMiB: Math.round((process.memoryUsage.rss() / 1024 / 1024) * 10) / 10,
+      uptimeSeconds: Math.round((Date.now() - input.startedAt) / 1000),
+    }
+    return c.json(body)
+  })
+
+  app.get('/v1/sessions/:businessId', (c) => {
+    const businessId = c.req.param('businessId')
+    const state = manager.state(businessId)
+    return c.json(state ?? { businessId, status: 'idle', qr: null, phone: '', lastError: '', updatedAt: 0 })
+  })
+
+  app.post('/v1/sessions/:businessId/start', async (c) => {
+    return c.json(await manager.start(c.req.param('businessId')))
+  })
+
+  app.post('/v1/sessions/:businessId/pairing-code', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Partial<PairingCodeRequest>
+    if (!body.phone || !isValidPhone(body.phone)) {
+      return c.json({ error: 'Escribe el número con el código del país, por ejemplo 57 300 000 0000.' }, 400)
+    }
+    const code = await manager.pairingCode(c.req.param('businessId'), body.phone)
+    return c.json({ code })
+  })
+
+  app.post('/v1/sessions/:businessId/logout', async (c) => {
+    await manager.logout(c.req.param('businessId'))
+    return c.json({ ok: true })
+  })
+
+  app.post('/v1/sessions/:businessId/send', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Partial<SendRequest>
+    if (!body.to || !body.text || !isValidPhone(body.to)) {
+      return c.json({ error: 'to and text are required' }, 400)
+    }
+    const id = await manager.send(c.req.param('businessId'), phoneToJid(body.to), body.text)
+    return c.json({ id: id ?? '' })
+  })
+
+  app.get('/v1/sessions/:businessId/events', (c) => {
+    const businessId = c.req.param('businessId')
+    return streamSSE(c, async (stream) => {
+      const current = manager.state(businessId)
+      if (current) {
+        await stream.writeSSE({ event: 'state', data: JSON.stringify(current) })
+      }
+      const unsubscribe = manager.subscribe(businessId, (state) => {
+        void stream.writeSSE({ event: 'state', data: JSON.stringify(state) })
+      })
+      stream.onAbort(unsubscribe)
+      while (!stream.aborted) {
+        await stream.sleep(15_000)
+        await stream.writeSSE({ event: 'ping', data: '' })
+      }
+      unsubscribe()
+    })
+  })
+
+  return app
+}

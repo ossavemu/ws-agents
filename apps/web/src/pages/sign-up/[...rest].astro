@@ -1,0 +1,9 @@
+---
+import { SignUp } from '@clerk/astro/components'
+import Base from '../../layouts/Base.astro'
+---
+<Base title="Crear cuenta · Clientfy">
+  <main class="screen" style="display:grid; place-items:center; min-height:100dvh; padding-block: var(--space-6);">
+    <SignUp path="/sign-up" />
+  </main>
+</Base>

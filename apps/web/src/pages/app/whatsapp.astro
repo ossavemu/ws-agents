@@ -1,0 +1,203 @@
+---
+import { formatPhone } from '@ws-agents/core/phone'
+import AppShell from '../../layouts/AppShell.astro'
+import { requireBusiness } from '../../lib/server.ts'
+
+const business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+---
+<AppShell title="WhatsApp" tab="inicio" back={{ href: '/app', label: 'Inicio' }}>
+  <div class="stack" id="link" data-assistant={business.assistantName}>
+    <section class="status-card" aria-live="polite">
+      <div class="status-line">
+        <span class="status-dot" data-state="connecting" id="dot"></span>
+        <span class="t-headline" id="status-text">Preparando…</span>
+      </div>
+      <p class="t-subhead muted" id="status-detail">Estamos abriendo la conexión con WhatsApp.</p>
+      <p class="notice" data-tone="error" id="error" role="alert" hidden></p>
+    </section>
+
+    <section id="pairing" class="stack" hidden>
+      <div class="segmented" role="group" aria-label="Cómo vincular" style="justify-self:center;">
+        <button type="button" data-mode="code" aria-pressed="true">En este celular</button>
+        <button type="button" data-mode="qr" aria-pressed="false">Con código QR</button>
+      </div>
+
+      <div data-panel="code" class="stack">
+        <form id="code-form" class="list">
+          <div class="form-row">
+            <label for="phone">Número de WhatsApp de tu negocio</label>
+            <input class="field" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required
+              value={formatPhone(business.ownerPhone)} placeholder="+57 300 000 0000" />
+            <p class="hint">Con el código del país. Es el número que atenderá {business.assistantName}.</p>
+          </div>
+        </form>
+        <button class="btn btn--prominent btn--block" type="submit" form="code-form" id="code-button">Obtener código</button>
+        <div id="code-result" class="stack" hidden>
+          <p class="pair-code" id="code" aria-label="Código de vinculación"></p>
+          <ol class="steps">
+            <li>Abre <strong>WhatsApp</strong> en el celular del negocio.</li>
+            <li>Ve a <strong>Configuración › Dispositivos vinculados › Vincular un dispositivo</strong>.</li>
+            <li>Toca <strong>Vincular con el número de teléfono</strong> y escribe este código.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div data-panel="qr" class="stack" hidden>
+        <div class="qr-frame" id="qr" role="img" aria-label="Código QR para vincular WhatsApp"></div>
+        <ol class="steps">
+          <li>Abre <strong>WhatsApp</strong> en el celular del negocio.</li>
+          <li>Ve a <strong>Configuración › Dispositivos vinculados › Vincular un dispositivo</strong>.</li>
+          <li>Apunta la cámara a este código. Cambia cada pocos segundos; no hace falta recargar.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="linked" class="stack" hidden>
+      <div class="list">
+        <div class="list-row"><span>Número vinculado</span><span class="muted" id="linked-phone"></span></div>
+      </div>
+      <a class="btn btn--prominent btn--block" href="/app">Listo</a>
+      <button class="btn btn--plain btn--block" type="button" id="logout" style="color: var(--red);">Desvincular WhatsApp</button>
+    </section>
+
+    <section id="retry" hidden>
+      <button class="btn btn--tinted btn--block" type="button" id="retry-button">Intentar de nuevo</button>
+    </section>
+  </div>
+</AppShell>
+
+<script>
+  type State = { status: string; phone: string; lastError: string; qrSvg?: string }
+
+  const root = document.getElementById('link')!
+  const assistant = root.dataset.assistant ?? 'Tu asistente'
+  const $ = (id: string) => document.getElementById(id)!
+  const dot = $('dot')
+  const statusText = $('status-text')
+  const statusDetail = $('status-detail')
+  const errorBox = $('error')
+  const sections = { pairing: $('pairing'), linked: $('linked'), retry: $('retry') }
+  let source: EventSource | undefined
+
+  function show(which: keyof typeof sections | null) {
+    for (const [name, element] of Object.entries(sections)) {
+      element.hidden = name !== which
+    }
+  }
+
+  function setError(message: string) {
+    errorBox.textContent = message
+    errorBox.hidden = !message
+  }
+
+  function render(state: State) {
+    dot.dataset.state = state.status
+    if (state.status === 'open') {
+      statusText.textContent = 'WhatsApp vinculado'
+      statusDetail.textContent = `${assistant} ya está atendiendo a tus clientes.`
+      $('linked-phone').textContent = state.phone ? `+${state.phone}` : ''
+      show('linked')
+      setError('')
+      return
+    }
+    if (state.status === 'qr') {
+      statusText.textContent = 'Listo para vincular'
+      statusDetail.textContent = 'Elige cómo quieres hacerlo.'
+      if (state.qrSvg) {
+        $('qr').innerHTML = state.qrSvg
+      }
+      show('pairing')
+      return
+    }
+    if (state.status === 'connecting') {
+      statusText.textContent = 'Conectando…'
+      statusDetail.textContent = 'Esto tarda unos segundos.'
+      return
+    }
+    statusText.textContent = state.status === 'logged_out' ? 'WhatsApp desvinculado' : 'Sin conexión'
+    statusDetail.textContent =
+      state.lastError === 'qr_expired'
+        ? 'El tiempo para vincular se acabó. Puedes intentarlo otra vez.'
+        : 'Vuelve a intentarlo para generar un nuevo código.'
+    show('retry')
+  }
+
+  async function post(path: string, body?: unknown) {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(data.error ?? 'Algo salió mal. Intenta de nuevo.')
+    }
+    return data
+  }
+
+  async function begin() {
+    setError('')
+    show(null)
+    source?.close()
+    try {
+      render(await post('/api/whatsapp/start'))
+    } catch (error) {
+      setError((error as Error).message)
+      show('retry')
+      return
+    }
+    source = new EventSource('/api/whatsapp/events')
+    source.addEventListener('state', (event) => render(JSON.parse((event as MessageEvent).data)))
+  }
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
+    button.addEventListener('click', () => {
+      for (const other of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
+        other.setAttribute('aria-pressed', String(other === button))
+      }
+      for (const panel of document.querySelectorAll<HTMLElement>('[data-panel]')) {
+        panel.hidden = panel.dataset.panel !== button.dataset.mode
+      }
+    })
+  }
+  // On a computer the QR is the quicker path; on a phone you cannot scan your own screen.
+  if (!matchMedia('(pointer: coarse)').matches) {
+    document.querySelector<HTMLButtonElement>('[data-mode="qr"]')!.click()
+  }
+
+  $('code-form').addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const button = $('code-button') as HTMLButtonElement
+    button.disabled = true
+    button.textContent = 'Pidiendo código…'
+    setError('')
+    try {
+      const { code } = await post('/api/whatsapp/pairing-code', { phone: ($('phone') as HTMLInputElement).value })
+      $('code').textContent = String(code).replace(/^(.{4})(.{4})$/, '$1-$2')
+      $('code-result').hidden = false
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      button.disabled = false
+      button.textContent = 'Obtener otro código'
+    }
+  })
+
+  $('logout').addEventListener('click', async () => {
+    if (!confirm(`¿Desvincular WhatsApp? ${assistant} dejará de responder hasta que lo vuelvas a vincular.`)) {
+      return
+    }
+    try {
+      await post('/api/whatsapp/logout')
+      await begin()
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  })
+
+  $('retry-button').addEventListener('click', () => void begin())
+  void begin()
+</script>

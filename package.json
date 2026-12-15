@@ -1,0 +1,30 @@
+{
+  "name": "ws-agents",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @ws-agents/daemon --filter @ws-agents/web dev",
+    "dev:daemon": "pnpm --filter @ws-agents/daemon dev",
+    "dev:web": "pnpm --filter @ws-agents/web dev",
+    "db:generate": "pnpm --filter @ws-agents/core db:generate",
+    "db:migrate": "pnpm --filter @ws-agents/core db:migrate",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm --filter @ws-agents/web build",
+    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "packageManager": "pnpm@12.6.0"
+}

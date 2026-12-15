@@ -1,0 +1,26 @@
+{
+  "name": "@ws-agents/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./schema": "./src/schema.ts",
+    "./db": "./src/db.ts",
+    "./booking": "./src/booking.ts",
+    "./phone": "./src/phone.ts",
+    "./daemon-api": "./src/daemon-api.ts",
+    "./env": "./src/env.ts"
+  },
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node scripts/migrate.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11"
+  }
+}

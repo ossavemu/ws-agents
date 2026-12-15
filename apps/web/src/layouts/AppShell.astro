@@ -1,0 +1,67 @@
+---
+import { UserButton } from '@clerk/astro/components'
+import Icon from '../components/Icon.astro'
+import type { IconName } from '../components/Icon.astro'
+import Base from './Base.astro'
+
+type Tab = 'inicio' | 'clientes' | 'agenda' | 'asistente'
+
+interface Props {
+  title: string
+  tab: Tab
+  /** Shows a back button in place of the large title on narrow layouts. */
+  back?: { href: string; label: string }
+  subtitle?: string
+}
+
+const { title, tab, back, subtitle } = Astro.props
+const tabs: { id: Tab; href: string; label: string; icon: IconName }[] = [
+  { id: 'inicio', href: '/app', label: 'Inicio', icon: 'home' },
+  { id: 'clientes', href: '/app/clientes', label: 'Clientes', icon: 'users' },
+  { id: 'agenda', href: '/app/agenda', label: 'Agenda', icon: 'calendar' },
+  { id: 'asistente', href: '/app/asistente', label: 'Asistente', icon: 'bot' },
+]
+---
+<Base title={`${title} · Clientfy`}>
+  <div class="app split">
+    <nav class="sidebar glass" aria-label="Secciones">
+      <div class="sidebar-brand">Clientfy</div>
+      {tabs.map((item) => (
+        <a class="sidebar-item" href={item.href} aria-current={item.id === tab ? 'page' : undefined}>
+          <Icon name={item.icon} />
+          {item.label}
+        </a>
+      ))}
+      <div style="margin-top:auto; padding: var(--space-3);"><UserButton /></div>
+    </nav>
+    <main class="screen">
+      <header class="page-header">
+        {back && (
+          <a class="btn btn--plain" href={back.href} style="justify-self:start; padding-left:0;">
+            <Icon name="chevronLeft" size={20} />{back.label}
+          </a>
+        )}
+        <div class="spread">
+          <h1 class="t-large-title">{title}</h1>
+          <div class="narrow-only"><UserButton /></div>
+        </div>
+        {subtitle && <p class="t-subhead muted">{subtitle}</p>}
+      </header>
+      <slot />
+    </main>
+    <nav class="tabbar glass" aria-label="Secciones">
+      {tabs.map((item) => (
+        <a class="tab" href={item.href} aria-current={item.id === tab ? 'page' : undefined}>
+          <Icon name={item.icon} size={24} />
+          <span>{item.label}</span>
+        </a>
+      ))}
+    </nav>
+  </div>
+</Base>
+
+<style is:global>
+  @media (min-width: 900px) {
+    .narrow-only { display: none; }
+  }
+</style>

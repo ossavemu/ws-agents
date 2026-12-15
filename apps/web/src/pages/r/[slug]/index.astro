@@ -1,0 +1,155 @@
+---
+import { addDays, describeInstant, isBookable, listSlots, localDate, parseDate } from '@ws-agents/core/booking'
+import { newId } from '@ws-agents/core/db'
+import { digitsOnly, isValidPhone, phoneToJid } from '@ws-agents/core/phone'
+import { appointments, availability, businesses, contacts } from '@ws-agents/core/schema'
+import { and, eq, gte } from 'drizzle-orm'
+import Icon from '../../../components/Icon.astro'
+import Base from '../../../layouts/Base.astro'
+import { trySend } from '../../../lib/daemon.ts'
+import { getDb } from '../../../lib/server.ts'
+import { field } from '../../../lib/text.ts'
+
+const DAYS = 14
+const LEAD_MINUTES = 60
+const db = getDb()
+const business = await db.query.businesses.findFirst({ where: eq(businesses.slug, Astro.params.slug ?? '') })
+if (!business) {
+  return new Response('No encontramos este negocio.', { status: 404 })
+}
+
+const now = Date.now()
+async function loadQuery() {
+  const [windows, busy] = await Promise.all([
+    db.select().from(availability).where(eq(availability.businessId, business!.id)),
+    db.select({ startsAt: appointments.startsAt, endsAt: appointments.endsAt }).from(appointments)
+      .where(and(eq(appointments.businessId, business!.id), eq(appointments.status, 'booked'), gte(appointments.endsAt, now))),
+  ])
+  return { windows, busy, slotMinutes: business!.slotMinutes, timeZone: business!.timezone, now, minLeadMinutes: LEAD_MINUTES }
+}
+
+let error = ''
+const values = { name: '', phone: '', note: '' }
+if (Astro.request.method === 'POST' && business.bookingEnabled) {
+  const form = await Astro.request.formData()
+  values.name = field(form, 'name', 120)
+  values.phone = digitsOnly(field(form, 'phone', 40))
+  values.note = field(form, 'note', 300)
+  const startsAt = Number(field(form, 'slot', 20))
+  if (field(form, 'website', 200)) {
+    return new Response(null, { status: 204 }) // Honeypot: a bot filled the hidden field.
+  }
+  const slot = Number.isFinite(startsAt) ? isBookable(await loadQuery(), startsAt) : null
+  if (!values.name || !isValidPhone(values.phone)) {
+    error = 'Escribe tu nombre y tu WhatsApp con el código del país.'
+  } else if (!slot) {
+    error = 'Ese horario ya no está disponible. Elige otro, por favor.'
+  } else {
+    let contact = await db.query.contacts.findFirst({ where: and(eq(contacts.businessId, business.id), eq(contacts.phone, values.phone)) })
+    if (!contact) {
+      const created = { id: newId(), businessId: business.id, jid: phoneToJid(values.phone), phone: values.phone, name: values.name, createdAt: now, updatedAt: now }
+      await db.insert(contacts).values(created)
+      contact = await db.query.contacts.findFirst({ where: eq(contacts.id, created.id) })
+    }
+    const id = newId()
+    try {
+      await db.insert(appointments).values({
+        id, businessId: business.id, contactId: contact?.id ?? null, customerName: values.name, customerPhone: values.phone,
+        startsAt: slot.startsAt, endsAt: slot.endsAt, note: values.note, source: 'web', createdAt: now,
+      })
+    } catch {
+      // The unique index on (business, start) caught a booking made a moment ago.
+      error = 'Alguien acaba de tomar ese horario. Elige otro, por favor.'
+    }
+    if (!error) {
+      const when = describeInstant(slot.startsAt, business.timezone)
+      await trySend(business.id, values.phone, `¡Hola ${values.name}! Tu cita en *${business.name}* quedó para el *${when}*.${business.address ? ` Te esperamos en ${business.address}.` : ''} Si necesitas cambiarla, responde este mensaje.`)
+      if (business.ownerPhone) {
+        await trySend(business.id, business.ownerPhone, `Nueva cita: ${values.name} (+${values.phone}) el ${when}.${values.note ? ` Nota: ${values.note}` : ''}`)
+      }
+      return Astro.redirect(`/r/${business.slug}/listo?id=${id}`)
+    }
+  }
+}
+
+const query = await loadQuery()
+const today = localDate(now, business.timezone)
+const days = listSlots({ ...query, fromDate: today, days: DAYS })
+const requested = Astro.url.searchParams.get('d') ?? ''
+let selected = days.find((day) => day.date === requested) ?? days.find((day) => day.slots.length > 0) ?? days[0]!
+try { parseDate(selected.date) } catch { selected = days[0]! }
+const label = (date: string) => {
+  const [y, m, d] = parseDate(date)
+  return new Intl.DateTimeFormat('es-CO', { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, d)).replace('.', '')
+}
+const lastDay = addDays(today, DAYS - 1)
+---
+<Base title={`Reserva en ${business.name}`} description={`Agenda tu cita en ${business.name}.`}>
+  <main class="screen" style="padding-top: max(env(safe-area-inset-top), 24px);">
+    <header class="page-header">
+      <p class="t-subhead muted">Reserva tu cita</p>
+      <h1 class="t-large-title">{business.name}</h1>
+      {business.address && <p class="t-subhead muted row" style="gap:6px;"><Icon name="pin" size={16} />{business.address}</p>}
+      <p class="t-subhead muted row" style="gap:6px;"><Icon name="clock" size={16} />{business.slotMinutes} minutos</p>
+    </header>
+
+    {!business.bookingEnabled ? (
+      <div class="list"><div class="empty"><p class="t-headline">Este negocio no está tomando reservas en línea</p><p class="t-subhead muted">Escríbeles por WhatsApp para coordinar.</p></div></div>
+    ) : (
+      <form method="post" class="stack">
+        {error && <p class="notice" data-tone="error" role="alert">{error}</p>}
+        <nav class="day-strip" aria-label={`Días disponibles hasta el ${lastDay}`}>
+          {days.map((day) => (
+            <a class="day-chip" href={`?d=${day.date}`} aria-current={day.date === selected.date ? 'date' : undefined}
+              data-empty={day.slots.length === 0 ? 'true' : 'false'}
+              aria-label={`${describeInstant(day.slots[0]?.startsAt ?? Date.parse(`${day.date}T17:00:00Z`), business.timezone).split(',')[0]}, ${day.slots.length} horarios`}>
+              <small>{label(day.date)}</small>
+              <strong>{Number(day.date.slice(8))}</strong>
+            </a>
+          ))}
+        </nav>
+
+        <fieldset style="border:0; margin:0; padding:0;" class="stack-sm">
+          <legend class="list-section-header" style="padding-left:0;">Horarios libres</legend>
+          {selected.slots.length === 0 ? (
+            <p class="t-subhead muted">No hay horarios este día. Prueba otro.</p>
+          ) : (
+            <div class="slot-grid">
+              {selected.slots.map((slot) => (
+                <label>
+                  <input class="visually-hidden slot-input" type="radio" name="slot" value={slot.startsAt} required />
+                  <span class="slot slot-face">{slot.label}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
+
+        <div class="list">
+          <div class="form-row">
+            <label for="name">Tu nombre</label>
+            <input class="field" id="name" name="name" required autocomplete="name" value={values.name} />
+          </div>
+          <div class="form-row">
+            <label for="phone">Tu WhatsApp</label>
+            <input class="field" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required value={values.phone} placeholder="+57 300 000 0000" />
+            <p class="hint">Te enviamos la confirmación por WhatsApp.</p>
+          </div>
+          <div class="form-row">
+            <label for="note">Nota (opcional)</label>
+            <input class="field" id="note" name="note" value={values.note} placeholder="Ej. Corte y barba" />
+          </div>
+        </div>
+        <div aria-hidden="true" style="position:absolute; left:-9999px;"><input name="website" tabindex="-1" autocomplete="off" /></div>
+        <button class="btn btn--prominent btn--block" type="submit" disabled={selected.slots.length === 0}>Reservar</button>
+      </form>
+    )}
+    <p class="t-caption-1 muted center" style="margin-top: var(--space-6);">Reservas con Clientfy</p>
+  </main>
+</Base>
+
+<style>
+  .slot-face { display: grid; place-items: center; }
+  .slot-input:checked + .slot-face { background: var(--accent-fill); color: #ffffff; border-color: transparent; }
+  .slot-input:focus-visible + .slot-face { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>

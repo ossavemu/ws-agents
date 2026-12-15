@@ -1,0 +1,144 @@
+---
+import { describeInstant } from '@ws-agents/core/booking'
+import type { WaStatus } from '@ws-agents/core/schema'
+import { appointments, contacts, messages, waSessions } from '@ws-agents/core/schema'
+import { and, count, desc, eq, gte } from 'drizzle-orm'
+import Icon from '../../components/Icon.astro'
+import AppShell from '../../layouts/AppShell.astro'
+import { sessionState } from '../../lib/daemon.ts'
+import { getDb, requireBusiness } from '../../lib/server.ts'
+import { initials, timeAgo } from '../../lib/text.ts'
+
+const business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+
+const db = getDb()
+let status: WaStatus = 'idle'
+let daemonOnline = true
+try {
+  status = (await sessionState(business.id)).status
+  if (status === 'idle') {
+    const saved = await db.query.waSessions.findFirst({ where: eq(waSessions.businessId, business.id) })
+    // The daemon restarts sessions on boot; a saved link means it is reconnecting.
+    status = saved?.phone && saved.status !== 'logged_out' ? 'connecting' : 'idle'
+  }
+} catch {
+  daemonOnline = false
+  const saved = await db.query.waSessions.findFirst({ where: eq(waSessions.businessId, business.id) })
+  status = saved?.status === 'open' ? 'error' : (saved?.status ?? 'idle')
+}
+
+const now = Date.now()
+const startOfDay = now - 24 * 60 * 60_000
+const [[clientCount], [todayMessages], upcoming, recent] = await Promise.all([
+  db.select({ n: count() }).from(contacts).where(eq(contacts.businessId, business.id)),
+  db
+    .select({ n: count() })
+    .from(messages)
+    .where(and(eq(messages.businessId, business.id), gte(messages.createdAt, startOfDay))),
+  db
+    .select()
+    .from(appointments)
+    .where(and(eq(appointments.businessId, business.id), eq(appointments.status, 'booked'), gte(appointments.startsAt, now)))
+    .orderBy(appointments.startsAt)
+    .limit(3),
+  db
+    .select()
+    .from(contacts)
+    .where(eq(contacts.businessId, business.id))
+    .orderBy(desc(contacts.lastMessageAt))
+    .limit(5),
+])
+
+const live = status === 'open' && business.botEnabled
+const headline = !daemonOnline
+  ? 'El servicio de WhatsApp no responde'
+  : status === 'open'
+    ? business.botEnabled
+      ? `${business.assistantName} está atendiendo tu WhatsApp`
+      : `${business.assistantName} está en pausa`
+    : status === 'connecting'
+      ? 'Conectando con WhatsApp…'
+      : status === 'logged_out'
+        ? 'Tu WhatsApp se desvinculó'
+        : 'Falta vincular tu WhatsApp'
+const detail = !daemonOnline
+  ? 'Revisa que el daemon esté corriendo. Tus datos están a salvo.'
+  : status === 'open'
+    ? business.botEnabled
+      ? 'Responde al instante. Si escribes tú en un chat, se hace a un lado por un rato.'
+      : 'Tus clientes no reciben respuestas automáticas. Actívalo en Asistente.'
+    : 'Vincúlalo en un minuto con un código, desde tu celular.'
+---
+<AppShell title="Inicio" tab="inicio" subtitle={business.name}>
+  <div class="stack">
+    <section class="status-card" aria-live="polite">
+      <div class="status-line">
+        <span class="status-dot" data-state={live ? 'open' : status}></span>
+        <span class="t-footnote muted">{status === 'open' ? 'En línea' : 'Sin conexión'}</span>
+      </div>
+      <div class="stack-sm">
+        <h2 class="assistant-name">{headline}</h2>
+        <p class="t-subhead muted">{detail}</p>
+      </div>
+      {status !== 'open' && daemonOnline && (
+        <a class="btn btn--prominent btn--block" href="/app/whatsapp"><Icon name="phone" />Vincular WhatsApp</a>
+      )}
+      {status === 'open' && (
+        <a class="btn btn--tinted btn--block" href="/app/whatsapp">Ver conexión</a>
+      )}
+    </section>
+
+    <div class="stats">
+      <div class="stat"><strong>{clientCount?.n ?? 0}</strong><span class="t-footnote muted">Clientes</span></div>
+      <div class="stat"><strong>{todayMessages?.n ?? 0}</strong><span class="t-footnote muted">Mensajes hoy</span></div>
+      <div class="stat"><strong>{upcoming.length}</strong><span class="t-footnote muted">Próximas citas</span></div>
+    </div>
+
+    <section aria-labelledby="citas">
+      <h2 id="citas" class="list-section-header">Próximas citas</h2>
+      <div class="list">
+        {upcoming.length === 0 ? (
+          <a class="list-row" href="/app/agenda"><span class="muted">Aún no hay citas. Comparte tu agenda</span><span class="chevron"><Icon name="chevronRight" size={16} /></span></a>
+        ) : (
+          upcoming.map((item) => (
+            <a class="list-row" href="/app/agenda">
+              <span class="grow">
+                <span class="t-body truncate" style="display:block">{item.customerName}</span>
+                <span class="t-footnote muted">{describeInstant(item.startsAt, business.timezone)}</span>
+              </span>
+              <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+            </a>
+          ))
+        )}
+      </div>
+    </section>
+
+    <section aria-labelledby="chats">
+      <h2 id="chats" class="list-section-header">Conversaciones recientes</h2>
+      <div class="list">
+        {recent.length === 0 ? (
+          <div class="list-row"><span class="muted">Cuando te escriban, los verás aquí.</span></div>
+        ) : (
+          recent.map((contact) => {
+            const name = contact.name || contact.pushName || (contact.phone ? `+${contact.phone}` : 'Cliente')
+            const paused = contact.botPausedUntil !== null && contact.botPausedUntil > now
+            return (
+              <a class="list-row" href={`/app/clientes/${contact.id}`}>
+                <span class="avatar" aria-hidden="true">{initials(name)}</span>
+                <span class="grow">
+                  <span class="t-body truncate" style="display:block">{name}</span>
+                  <span class="t-footnote muted">{timeAgo(contact.lastMessageAt, now)}</span>
+                </span>
+                {paused && <span class="badge">Atiendes tú</span>}
+                <span class="chevron"><Icon name="chevronRight" size={16} /></span>
+              </a>
+            )
+          })
+        )}
+      </div>
+    </section>
+  </div>
+</AppShell>
