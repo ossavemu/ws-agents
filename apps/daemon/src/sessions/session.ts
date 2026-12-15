@@ -169,27 +169,27 @@ export class WaSession implements Outbox {
 
   async #onClose(error: Error | undefined): Promise<void> {
     const code = (error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode
-    if (code !== undefined && FATAL.has(code)) {
+    // Baileys emits `close` first and decides to reconnect right after: wait for that decision.
+    await new Promise((resolve) => setImmediate(resolve))
+    const outcome = closeOutcome({
+      code,
+      socket: this.#sock?.getStatus(),
+      showingQr: this.#state.status === 'qr',
+      paired: Boolean(this.#sock?.authState.creds.me?.id),
+    })
+    if (outcome === 'logged_out') {
       this.#logger.warn({ code }, 'session ended by WhatsApp; pairing again is required')
       await this.#wipe()
       this.#set('logged_out', { qr: null, phone: '', lastError: `closed with status ${code}` })
-      return
-    }
-    if (code === DisconnectReason.connectionReplaced) {
+    } else if (outcome === 'replaced') {
       this.#set('error', { qr: null, lastError: 'Another process opened this session (440).' })
-      return
-    }
-    const status = this.#sock?.getStatus()
-    if (status === 'reconnecting' || status === 'connecting') {
-      this.#set('connecting', {})
-      return
-    }
-    // Not paired and the QR codes ran out, or closed locally.
-    if (this.#state.status === 'qr' || !this.#sock?.authState.creds.registered) {
+    } else if (outcome === 'connecting') {
+      this.#set('connecting', { qr: null })
+    } else if (outcome === 'qr_expired') {
       this.#set('idle', { qr: null, lastError: 'qr_expired' })
-      return
+    } else {
+      this.#set('error', { lastError: `closed with status ${code ?? 'unknown'}` })
     }
-    this.#set('error', { lastError: `closed with status ${code ?? 'unknown'}` })
   }
 
   #onConnectError(error: unknown): void {
@@ -307,4 +307,26 @@ export class WaSession implements Outbox {
     }
     this.#events.onState(this.#state)
   }
+}
+
+export type CloseOutcome = 'logged_out' | 'replaced' | 'connecting' | 'qr_expired' | 'error'
+
+/**
+ * What a closed connection means for the owner. Right after a QR is scanned WhatsApp closes
+ * the connection with 515 (restart required) and the socket connects again on its own: that
+ * is "linking", never an expired QR.
+ */
+export function closeOutcome(input: {
+  code: number | undefined
+  socket: string | undefined
+  showingQr: boolean
+  paired: boolean
+}): CloseOutcome {
+  if (input.code !== undefined && FATAL.has(input.code)) return 'logged_out'
+  if (input.code === DisconnectReason.connectionReplaced) return 'replaced'
+  if (input.code === DisconnectReason.restartRequired) return 'connecting'
+  if (input.socket === 'reconnecting' || input.socket === 'connecting') return 'connecting'
+  // Not paired and the QR codes ran out, or closed locally.
+  if (input.showingQr || !input.paired) return 'qr_expired'
+  return 'error'
 }

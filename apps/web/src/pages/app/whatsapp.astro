@@ -113,8 +113,12 @@ if (business instanceof Response) {
       return
     }
     if (state.status === 'connecting') {
-      statusText.textContent = 'Conectando…'
-      statusDetail.textContent = 'Esto tarda unos segundos.'
+      // Right after the QR or the code is used, WhatsApp restarts the connection once.
+      const linking = !sections.pairing.hidden || statusText.textContent === 'Vinculando…'
+      statusText.textContent = linking ? 'Vinculando…' : 'Conectando…'
+      statusDetail.textContent = linking ? 'Ya casi. No cierres esta página.' : 'Esto tarda unos segundos.'
+      show(null)
+      setError('')
       return
     }
     statusText.textContent = state.status === 'logged_out' ? 'WhatsApp desvinculado' : 'Sin conexión'
