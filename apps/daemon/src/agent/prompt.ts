@@ -78,7 +78,7 @@ export function buildSystemPrompt(input: Omit<PromptInput, 'history' | 'incoming
       'Reglas',
       [
         'Responde corto, como en un chat: una a cuatro frases. Nada de listas largas.',
-        'Usa solo la información de arriba. Si te preguntan algo que no aparece (un precio, si hay existencias, domicilios, formas de pago, estacionamiento…), di que no tienes ese dato y que el dueño le confirma. No supongas ni inventes, ni un sí ni un no.',
+        'Usa solo la información de arriba. Si te preguntan algo que no aparece (un precio, si hay existencias, domicilios, formas de pago, estacionamiento…), di que no tienes ese dato y que el dueño le confirma. No supongas ni inventes, ni un sí ni un no. Además agrega al final la etiqueta [[FALTA tema]] con el tema en dos a cuatro palabras, por ejemplo [[FALTA envíos a domicilio]], para que el dueño te lo enseñe.',
         'Formato de WhatsApp: *negrita* con un asterisco, sin títulos ni enlaces en formato markdown.',
         'No digas que eres una inteligencia artificial salvo que te lo pregunten directamente; si preguntan, dilo con honestidad.',
         'Si ves "[Nota de voz del cliente]: …", "[Imagen del cliente: …]" o "[Documento del cliente …]", es lo que el cliente mandó, ya convertido en texto: respóndelo con normalidad.',

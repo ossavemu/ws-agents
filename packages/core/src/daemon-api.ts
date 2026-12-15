@@ -1,3 +1,4 @@
+import type { CoachChange, CoachTurn } from './coach.ts'
 import type { WaStatus } from './schema.ts'
 
 /** Contract between the web app and the daemon. Every call carries `Authorization: Bearer <DAEMON_SECRET>`. */
@@ -32,6 +33,10 @@ export type SimulateResponse = {
   notes: string[]
 }
 
+/** The owner talks to the coach that improves their assistant; it only proposes changes. */
+export type CoachRequest = { history: CoachTurn[]; text: string }
+export type CoachResponse = { reply: string; changes: CoachChange[]; invented: number; model: string }
+
 /** An owner's price list file, base64, read into products for the owner to review. */
 export type CatalogRequest = { fileName: string; mimetype: string; data: string }
 export type CatalogItemDto = {
@@ -59,6 +64,7 @@ export const daemonRoutes = {
   logout: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/logout`,
   send: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/send`,
   simulate: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/simulate`,
+  coach: (businessId: string) => `/v1/sessions/${encodeURIComponent(businessId)}/coach`,
   /** Keyed by owner, not business: it runs before the business exists, during sign-up. */
   catalog: (ownerKey: string) => `/v1/catalog/${encodeURIComponent(ownerKey)}/extract`,
 } as const

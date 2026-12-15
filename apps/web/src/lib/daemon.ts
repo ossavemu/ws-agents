@@ -1,6 +1,8 @@
 import type {
   CatalogRequest,
   CatalogResponse,
+  CoachRequest,
+  CoachResponse,
   PairingCodeResponse,
   SendResponse,
   SessionState,
@@ -79,4 +81,8 @@ export async function readCatalog(ownerKey: string, request: CatalogRequest): Pr
 
 export async function simulate(businessId: string, request: SimulateRequest): Promise<SimulateResponse> {
   return json(await daemon(daemonRoutes.simulate(businessId), { method: 'POST', body: JSON.stringify(request) }))
+}
+
+export async function coach(businessId: string, request: CoachRequest): Promise<CoachResponse> {
+  return json(await daemon(daemonRoutes.coach(businessId), { method: 'POST', body: JSON.stringify(request) }))
 }

@@ -17,6 +17,13 @@ describe('parseActions', () => {
 
   it('reads cancel and hand-off, with or without the accent', () => {
     expect(parseActions('Ok [[CANCELAR]] [[DUEÑO]]').actions).toEqual([{ kind: 'cancel' }, { kind: 'handoff' }])
+    expect(parseActions('No sé. [[FALTA envíos a domicilio]] [[FALTA: formas de pago]]')).toEqual({
+      text: 'No sé.',
+      actions: [
+        { kind: 'gap', topic: 'envíos a domicilio' },
+        { kind: 'gap', topic: 'formas de pago' },
+      ],
+    })
     expect(parseActions('[[Dueno]]').actions).toEqual([{ kind: 'handoff' }])
   })
 

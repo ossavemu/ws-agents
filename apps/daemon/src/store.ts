@@ -11,8 +11,17 @@ import type { Day } from '@ws-agents/core/booking'
 import { isBookable } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { newId } from '@ws-agents/core/db'
-import type { Appointment, Business, Contact, Franchise, WaStatus } from '@ws-agents/core/schema'
-import { appointments, businesses, contacts, franchises, messages, waSessions } from '@ws-agents/core/schema'
+import { gapKey } from '@ws-agents/core/coach'
+import type { Appointment, Business, Contact, Franchise, KnowledgeGap, WaStatus } from '@ws-agents/core/schema'
+import {
+  appointments,
+  businesses,
+  contacts,
+  franchises,
+  knowledgeGaps,
+  messages,
+  waSessions,
+} from '@ws-agents/core/schema'
 import { DAY_BEFORE, TOO_LATE } from '@ws-agents/core/reminders'
 import { and, asc, count, desc, eq, gte, lt, lte, sql } from 'drizzle-orm'
 import type { HistoryItem } from './agent/prompt.ts'
@@ -221,6 +230,43 @@ export class Store {
   }
 
   /** Keep the name a customer gave when booking, unless the owner already set one. */
+  /** Count one more customer asking about a topic; a resolved topic opens again. */
+  async recordGap(businessId: string, topic: string, question: string, now: number): Promise<void> {
+    const key = gapKey(topic)
+    if (!key) return
+    const trimmed = question.trim().slice(0, 300)
+    await this.#db
+      .insert(knowledgeGaps)
+      .values({
+        id: newId(),
+        businessId,
+        topic: topic.slice(0, 80),
+        key,
+        question: trimmed,
+        count: 1,
+        lastAskedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [knowledgeGaps.businessId, knowledgeGaps.key],
+        set: {
+          count: sql`${knowledgeGaps.count} + 1`,
+          question: trimmed,
+          lastAskedAt: now,
+          resolvedAt: null,
+        },
+      })
+  }
+
+  /** Open topics, most asked first. */
+  async openGaps(businessId: string, limit = 10): Promise<KnowledgeGap[]> {
+    return this.#db
+      .select()
+      .from(knowledgeGaps)
+      .where(and(eq(knowledgeGaps.businessId, businessId), sql`${knowledgeGaps.resolvedAt} is null`))
+      .orderBy(desc(knowledgeGaps.count), desc(knowledgeGaps.lastAskedAt))
+      .limit(limit)
+  }
+
   async nameContact(contactId: string, name: string): Promise<void> {
     await this.#db
       .update(contacts)

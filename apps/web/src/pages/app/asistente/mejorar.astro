@@ -1,0 +1,392 @@
+---
+import { COACH_FIELDS } from '@ws-agents/core/coach'
+import { knowledgeGaps } from '@ws-agents/core/schema'
+import { and, desc, eq, isNull } from 'drizzle-orm'
+import Icon from '../../../components/Icon.astro'
+import AppShell from '../../../layouts/AppShell.astro'
+import { requireBusiness } from '../../../lib/roles.ts'
+import { getDb } from '../../../lib/server.ts'
+
+const business = await requireBusiness(Astro)
+if (business instanceof Response) {
+  return business
+}
+const gaps = await getDb()
+  .select()
+  .from(knowledgeGaps)
+  .where(and(eq(knowledgeGaps.businessId, business.id), isNull(knowledgeGaps.resolvedAt)))
+  .orderBy(desc(knowledgeGaps.count), desc(knowledgeGaps.lastAskedAt))
+  .limit(10)
+const name = business.assistantName
+const labels = Object.fromEntries(Object.entries(COACH_FIELDS).map(([key, value]) => [key, value.label]))
+const suggestions = [`¿Qué le falta a ${name}?`, 'Quiero que ofrezca un combo', 'Que hable más formal', 'Cambié mi horario']
+---
+<AppShell title={`Mejorar a ${name}`} tab="asistente" back={{ href: '/app/asistente', label: 'Asistente' }}>
+  <div class="stack coach" data-business={business.id} data-name={name} data-labels={JSON.stringify(labels)}>
+    <p class="t-subhead muted">
+      Dime qué quieres cambiar y te propongo cómo. Nada se guarda hasta que tocas <strong>Aplicar</strong>.
+    </p>
+
+    {gaps.length > 0 && (
+      <section class="stack-tight" aria-labelledby="gaps-title" id="gaps">
+        <h2 class="list-section-header" id="gaps-title">Te preguntaron y {name} no supo</h2>
+        <ul class="list gaps">
+          {gaps.map((gap) => (
+            <li class="gap" data-key={gap.key} data-topic={gap.topic}>
+              <div class="gap-text">
+                <span class="gap-topic">{gap.topic}</span>
+                <span class="t-footnote muted">
+                  {gap.count} {gap.count === 1 ? 'vez' : 'veces'}{gap.question && <> · «{gap.question}»</>}
+                </span>
+              </div>
+              <div class="gap-actions">
+                <button class="btn btn--tinted btn--small" type="button" data-teach>Enséñale</button>
+                <button class="btn btn--plain btn--small" type="button" data-dismiss aria-label={`Ignorar ${gap.topic}`}>Ignorar</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    <div class="thread" id="thread" aria-live="polite">
+      <p class="bubble" data-author="coach" id="hello">
+        {gaps.length > 0
+          ? `Hola. Tus clientes preguntaron ${gaps.length === 1 ? 'algo' : `${gaps.length} cosas`} que ${name} no supo contestar. Toca «Enséñale» o dime qué quieres mejorar.`
+          : `Hola. ¿Qué quieres mejorar de ${name}? Puedo ajustar sus precios, su horario, sus reglas o su forma de hablar.`}
+      </p>
+    </div>
+    <p class="t-footnote muted typing" id="typing" hidden>Pensando una propuesta…</p>
+
+    <div class="chips" id="suggestions">
+      {suggestions.map((text) => <button class="chip" type="button" data-text={text}>{text}</button>)}
+    </div>
+
+    <form class="composer glass" id="composer">
+      <label class="visually-hidden" for="message">Mensaje</label>
+      <textarea id="message" rows="1" maxlength="1000" placeholder={`Qué quieres que haga ${name}`} autocomplete="off" enterkeyhint="send"></textarea>
+      <button class="send" type="submit" aria-label="Enviar" id="send"><Icon name="arrowUp" size={20} /></button>
+    </form>
+    <a class="btn btn--plain btn--block" href="/app/asistente/probar"><Icon name="message" size={18} />Probar a {name}</a>
+  </div>
+</AppShell>
+
+<style>
+  .gaps { padding: 0; margin: 0; list-style: none; }
+  .gap {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+  .gap + .gap { border-top: 1px solid var(--separator); }
+  .gap-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .gap-topic { font-weight: 600; color: var(--label); }
+  .gap-text .t-footnote { overflow-wrap: anywhere; }
+  .gap-actions { flex: none; display: flex; flex-direction: column; gap: var(--space-1); }
+  .btn--small { min-height: 34px; padding: 0 var(--space-3); font-size: var(--text-subhead); }
+</style>
+
+<style is:global>
+  /* Global: the script creates bubbles and proposals at runtime. */
+  .coach .bubble[data-author='owner'] {
+    justify-self: end;
+    background: var(--accent-fill);
+    color: #ffffff;
+    border-radius: 18px 18px 6px 18px;
+  }
+  .coach .bubble[data-author='coach'] {
+    justify-self: start;
+    background: var(--bg-cell);
+    color: var(--label);
+    border-radius: 18px 18px 18px 6px;
+  }
+  .coach .note {
+    justify-self: center;
+    max-width: 92%;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: 14px;
+    background: var(--fill);
+    color: var(--label-2);
+    font-size: var(--text-footnote);
+    line-height: 18px;
+    text-align: center;
+  }
+  .coach .note[data-tone='error'] { color: var(--red); }
+  .coach .proposal {
+    justify-self: stretch;
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--separator);
+    border-radius: 16px;
+    background: var(--bg-cell);
+  }
+  .coach .proposal-field { margin: 0; font: 600 var(--text-footnote) / 18px var(--font); color: var(--accent-text); text-transform: uppercase; letter-spacing: 0.02em; }
+  .coach .proposal-why { margin: 0; color: var(--label-2); font-size: var(--text-subhead); }
+  .coach .diff {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: 10px;
+    font: var(--text-subhead) / 20px var(--font);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .coach .diff[data-kind='old'] { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--label); text-decoration: line-through; }
+  .coach .diff[data-kind='new'] { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--label); }
+  .coach .diff-label { margin: 0; font-size: var(--text-footnote); color: var(--label-2); }
+  .coach .proposal-actions { display: flex; gap: var(--space-2); }
+  .coach .proposal-actions .btn { flex: 1; }
+  .coach .proposal[data-state='applied'] { border-color: var(--green); }
+  .coach .proposal-status { margin: 0; font-weight: 600; }
+  .coach .proposal[data-state='applied'] .proposal-status { color: var(--green); }
+  .coach .proposal[data-state='dropped'] { opacity: 0.6; }
+  .coach .typing { margin: 0; }
+  .coach .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .coach .chip {
+    min-height: 36px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--separator);
+    border-radius: 18px;
+    background: var(--bg-cell);
+    color: var(--accent-text);
+    font: 500 var(--text-subhead) / 1 var(--font);
+    cursor: pointer;
+  }
+  .coach .composer {
+    position: sticky;
+    bottom: calc(env(safe-area-inset-bottom) + 84px);
+    z-index: 5;
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-2);
+    padding: 6px 6px 6px var(--space-4);
+    border-radius: 24px;
+  }
+  @media (min-width: 900px) {
+    .coach .composer { bottom: var(--space-4); }
+  }
+  .coach .composer textarea {
+    flex: 1;
+    min-height: 36px;
+    max-height: 140px;
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
+    color: var(--label);
+    font: var(--text-body) / 22px var(--font);
+    resize: none;
+    outline: none;
+  }
+  .coach .send {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent-fill);
+    color: #ffffff;
+    cursor: pointer;
+  }
+  .coach .send:disabled { opacity: 0.4; cursor: default; }
+  .coach .send:focus-visible, .coach .chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<script>
+  import type { CoachChange, CoachTurn } from '@ws-agents/core/coach'
+
+  const TONES: Record<string, string> = { cercano: 'Cercano', formal: 'Formal', divertido: 'Alegre' }
+  const root = document.querySelector<HTMLElement>('.coach')!
+  const labels = JSON.parse(root.dataset.labels ?? '{}') as Record<string, string>
+  const thread = document.getElementById('thread')!
+  const typing = document.getElementById('typing')!
+  const form = document.getElementById('composer') as HTMLFormElement
+  const input = document.getElementById('message') as HTMLTextAreaElement
+  const send = document.getElementById('send') as HTMLButtonElement
+  const suggestions = document.getElementById('suggestions')!
+  let history: CoachTurn[] = []
+  let busy = false
+  /** The unanswered topic the owner chose to teach; their next message is the answer. */
+  let teaching = ''
+
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
+    const element = document.createElement(tag)
+    if (className) element.className = className
+    if (text) element.textContent = text
+    return element
+  }
+
+  function add(kind: 'owner' | 'coach' | 'note' | 'error', text: string): void {
+    const element = el('p', kind === 'owner' || kind === 'coach' ? 'bubble' : 'note', text)
+    if (kind === 'owner' || kind === 'coach') element.dataset.author = kind
+    if (kind === 'error') element.dataset.tone = 'error'
+    thread.append(element)
+    element.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
+  const shown = (field: string, value: string) => (field === 'tone' ? (TONES[value] ?? value) : value)
+
+  function diff(label: string, kind: 'old' | 'new', text: string): HTMLElement[] {
+    const body = el('p', 'diff', text)
+    body.dataset.kind = kind
+    return [el('p', 'diff-label', label), body]
+  }
+
+  /** One proposed change, with before and after, and the owner's Apply / Discard. */
+  function proposal(change: CoachChange): void {
+    const card = el('div', 'proposal')
+    card.append(el('p', 'proposal-field', labels[change.field] ?? change.field))
+    if (change.why) card.append(el('p', 'proposal-why', change.why))
+    const parts =
+      change.action === 'add'
+        ? diff('Se agrega:', 'new', change.text)
+        : change.action === 'remove'
+          ? diff('Se quita:', 'old', change.find)
+          : [...diff('Antes:', 'old', shown(change.field, change.find)), ...diff('Después:', 'new', shown(change.field, change.text))]
+    card.append(...parts)
+    const actions = el('div', 'proposal-actions')
+    const apply = el('button', 'btn btn--prominent', 'Aplicar')
+    const drop = el('button', 'btn btn--plain', 'Descartar')
+    apply.type = 'button'
+    drop.type = 'button'
+    actions.append(apply, drop)
+    card.append(actions)
+    const finish = (state: 'applied' | 'dropped', text: string) => {
+      card.dataset.state = state
+      actions.replaceWith(el('p', 'proposal-status', text))
+    }
+    apply.addEventListener('click', async () => {
+      apply.disabled = true
+      drop.disabled = true
+      try {
+        const response = await fetch('/api/assistant/apply', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ change }),
+        })
+        const data = (await response.json().catch(() => ({}))) as { error?: string; resolvedGap?: string }
+        if (!response.ok) {
+          apply.disabled = false
+          drop.disabled = false
+          add('error', data.error ?? 'No se pudo aplicar. Intenta de nuevo.')
+          return
+        }
+        finish('applied', `Aplicado. ${root.dataset.name} ya lo usa.`)
+        if (data.resolvedGap) removeGap(data.resolvedGap)
+      } catch {
+        apply.disabled = false
+        drop.disabled = false
+        add('error', 'Sin conexión. Revisa tu internet e intenta de nuevo.')
+      }
+    })
+    drop.addEventListener('click', () => finish('dropped', 'Descartado.'))
+    thread.append(card)
+    card.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
+  function removeGap(key: string): void {
+    document.querySelector(`.gap[data-key="${CSS.escape(key)}"]`)?.remove()
+    const list = document.getElementById('gaps')
+    if (list && !list.querySelector('.gap')) list.remove()
+  }
+
+  function setBusy(value: boolean): void {
+    busy = value
+    typing.hidden = !value
+    send.disabled = value || !input.value.trim()
+  }
+
+  async function ask(text: string): Promise<void> {
+    if (busy || !text.trim()) return
+    const prior = history.slice()
+    // The model sees which topic the answer is for; the owner sees what they wrote.
+    const sent = teaching ? `Sobre «${teaching}», que preguntan mis clientes: ${text}` : text
+    const topic = teaching
+    teaching = ''
+    add('owner', text)
+    suggestions.hidden = true
+    input.value = ''
+    input.style.height = ''
+    setBusy(true)
+    try {
+      const response = await fetch('/api/assistant/coach', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ history: prior, text: sent }),
+      })
+      const data = (await response.json().catch(() => ({}))) as {
+        reply?: string
+        changes?: CoachChange[]
+        invented?: number
+        error?: string
+      }
+      if (!response.ok || (!data.reply && !data.changes?.length)) {
+        thread.lastElementChild?.remove()
+        teaching = topic
+        input.value = text
+        add('error', data.error ?? 'No pude pensar una propuesta. Intenta de nuevo.')
+        return
+      }
+      history = [...prior, { role: 'owner', content: sent }, { role: 'coach', content: data.reply ?? '' }]
+      if (data.reply) add('coach', data.reply)
+      // A change made while teaching a topic closes that topic, whether or not the model said so.
+      for (const change of data.changes ?? []) proposal(topic && !change.gap ? { ...change, gap: topic } : change)
+      if (data.invented && data.changes?.length) {
+        add('note', 'Quité una propuesta con un precio o una cantidad que no me diste. Dime el dato y la preparo.')
+      }
+    } catch {
+      thread.lastElementChild?.remove()
+      teaching = topic
+      input.value = text
+      add('error', 'Sin conexión. Revisa tu internet e intenta de nuevo.')
+    } finally {
+      setBusy(false)
+      input.focus()
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    void ask(input.value.trim())
+  })
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      form.requestSubmit()
+    }
+  })
+  input.addEventListener('input', () => {
+    input.style.height = ''
+    input.style.height = `${Math.min(input.scrollHeight, 140)}px`
+    send.disabled = busy || !input.value.trim()
+  })
+  suggestions.addEventListener('click', (event) => {
+    const chip = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-text]')
+    if (chip?.dataset.text) void ask(chip.dataset.text)
+  })
+  document.getElementById('gaps')?.addEventListener('click', async (event) => {
+    const target = event.target as HTMLElement
+    const row = target.closest<HTMLElement>('.gap')
+    if (!row) return
+    if (target.closest('[data-teach]')) {
+      // Ask the owner first: with no data from them the model could only guess.
+      if (busy) return
+      teaching = row.dataset.topic ?? ''
+      add('coach', `¿Qué les digo cuando pregunten por «${teaching}»? Escríbelo como se lo dirías a un cliente.`)
+      suggestions.hidden = true
+      input.focus()
+    } else if (target.closest('[data-dismiss]')) {
+      const response = await fetch('/api/assistant/gaps', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key: row.dataset.key }),
+      }).catch(() => null)
+      if (response?.ok) removeGap(row.dataset.key ?? '')
+    }
+  })
+
+  send.disabled = true
+</script>

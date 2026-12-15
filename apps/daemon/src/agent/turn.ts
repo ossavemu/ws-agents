@@ -34,6 +34,8 @@ export type Effects = {
   /** Mark the customer's next booking as confirmed; returns its start, or null if none. */
   confirm(): Promise<number | null>
   handoff(): Promise<void>
+  /** Note a topic the assistant had no data for, so the owner can teach it. */
+  gap(topic: string): Promise<void>
 }
 
 export type TurnResult = { text: string; model: string; actions: Action[] }
@@ -98,6 +100,9 @@ export async function runTurn(
   }
   if (parsed.actions.some((action) => action.kind === 'handoff')) {
     await effects.handoff()
+  }
+  for (const action of parsed.actions) {
+    if (action.kind === 'gap') await effects.gap(action.topic)
   }
   const handedOff = parsed.actions.some((action) => action.kind === 'handoff')
   // A reply that was only tags still needs words for the customer.

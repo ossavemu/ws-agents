@@ -36,6 +36,7 @@ export type AgentStore = Pick<
   | 'remindable'
   | 'claimReminder'
   | 'nameContact'
+  | 'recordGap'
   | 'activity'
   | 'cancellations'
   | 'franchise'
@@ -392,6 +393,9 @@ export class Agent {
           business,
           `🙋 ${who(name)} necesita hablar contigo. Su mensaje: «${incoming.slice(0, 300)}». El asistente no le responderá por ${Math.round(this.#options.ownerPauseMinutes / 60)} horas o hasta que lo reactives en Clientes.`,
         )
+      },
+      gap: async (topic) => {
+        await this.#store.recordGap(business.id, topic, incoming, now)
       },
     }
   }

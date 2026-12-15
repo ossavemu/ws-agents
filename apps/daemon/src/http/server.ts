@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type {
   CatalogRequest,
+  CoachRequest,
   HealthResponse,
   PairingCodeRequest,
   SendRequest,
@@ -122,6 +123,14 @@ export function createApp(input: {
     return c.json(await manager.simulate(c.req.param('businessId'), body))
   })
 
+  app.post('/v1/sessions/:businessId/coach', async (c) => {
+    const body = parseCoach(await c.req.json().catch(() => null))
+    if (!body) {
+      return c.json({ error: 'text and history are required' }, 400)
+    }
+    return c.json(await manager.coach(c.req.param('businessId'), body))
+  })
+
   app.post('/v1/catalog/:ownerKey/extract', async (c) => {
     const ownerKey = c.req.param('ownerKey')
     if (!input.catalog || !/^[A-Za-z0-9_-]{1,80}$/.test(ownerKey)) {
@@ -173,6 +182,25 @@ const MAX_TEXT = 2_000
 const MAX_HISTORY = 40
 
 /** Validate the simulator body: bounded sizes, known authors, strings only. */
+export function parseCoach(value: unknown): CoachRequest | null {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+  const { text, history } = value as Record<string, unknown>
+  if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT || !Array.isArray(history)) {
+    return null
+  }
+  const items: CoachRequest['history'] = []
+  for (const item of history.slice(-MAX_HISTORY)) {
+    const { role, content } = (item ?? {}) as Record<string, unknown>
+    if ((role !== 'owner' && role !== 'coach') || typeof content !== 'string' || content.length > MAX_TEXT) {
+      return null
+    }
+    items.push({ role, content })
+  }
+  return { text: text.trim(), history: items }
+}
+
 export function parseSimulate(value: unknown): SimulateRequest | null {
   if (!value || typeof value !== 'object') {
     return null

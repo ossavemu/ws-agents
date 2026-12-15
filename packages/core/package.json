@@ -11,7 +11,8 @@
     "./env": "./src/env.ts",
     "./appointments": "./src/appointments.ts",
     "./access": "./src/access.ts",
-    "./reminders": "./src/reminders.ts"
+    "./reminders": "./src/reminders.ts",
+    "./coach": "./src/coach.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

@@ -4,8 +4,12 @@ export type Action =
   | { kind: 'cancel' }
   | { kind: 'confirm' }
   | { kind: 'handoff' }
+  /** Something the customer asked that the assistant had no data for. */
+  | { kind: 'gap'; topic: string }
 
 const TAG = /\[\[([^[\]]*)\]\]/g
+const GAP = /^FALTA:?\s+(.{2,60})$/i
+const MAX_GAPS = 3
 const BOOK = /^RESERVAR\s+(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})\s*(?:\|\s*(.*))?$/i
 
 /**
@@ -23,6 +27,13 @@ export function parseActions(reply: string): { text: string; actions: Action[] }
       const minute = Number(book[3])
       if (hour < 24 && minute < 60) {
         actions.push({ kind: 'book', date: book[1]!, minute: hour * 60 + minute, name: (book[4] ?? '').trim() })
+      }
+      continue
+    }
+    const gap = GAP.exec(body)
+    if (gap) {
+      if (actions.filter((action) => action.kind === 'gap').length < MAX_GAPS) {
+        actions.push({ kind: 'gap', topic: gap[1]!.trim() })
       }
       continue
     }

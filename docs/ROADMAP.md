@@ -82,3 +82,19 @@ shops arrive with several thousand products, the next step is retrieval inside o
 database (SQLite FTS5 full-text search over the products, then the free
 `nvidia/nemotron-3.5-embed` embeddings on OpenRouter if words are not enough), not a
 separate vector stack.
+
+## Improving the assistant ("Mejorar")
+
+`/app/asistente/mejorar` is a coach the owner talks to. It proposes changes to the
+assistant's settings (prices, hours, address, rules, tone) as before/after cards; nothing is
+saved until the owner taps Aplicar, and a change is applied against the value saved at that
+moment, so a stale proposal cannot overwrite newer text.
+
+- **What customers asked and the assistant could not answer.** When the assistant tells a
+  customer it does not have some data, it adds `[[FALTA tema]]`. The topic is counted in
+  `knowledge_gaps` and listed in Mejorar; teaching it (or dismissing it) closes it, and a new
+  question opens it again.
+- **No invented data.** Free models invent prices however they are told not to. A proposal
+  may only use numbers the owner wrote in that chat or that are already saved
+  (`usesOnlyKnownNumbers`); anything else is dropped and the coach asks for the data.
+  "Enséñale" asks the owner for the answer before calling the model at all.

@@ -220,6 +220,32 @@ export const waSessions = sqliteTable('wa_sessions', {
   updatedAt: integer('updated_at').notNull().default(now),
 })
 
+/**
+ * Something customers asked that the assistant could not answer, by topic. The assistant
+ * tags it ([[FALTA tema]]); the owner sees it in "Mejorar" and teaches the answer.
+ */
+export const knowledgeGaps = sqliteTable(
+  'knowledge_gaps',
+  {
+    id: text('id').primaryKey(),
+    businessId: text('business_id')
+      .notNull()
+      .references(() => businesses.id, { onDelete: 'cascade' }),
+    /** As the assistant wrote it, two to four words: "envíos a domicilio". */
+    topic: text('topic').notNull(),
+    /** The topic without accents or case, so the same question counts once. */
+    key: text('key').notNull(),
+    /** The latest customer message that raised it, trimmed. */
+    question: text('question').notNull().default(''),
+    count: integer('count').notNull().default(1),
+    lastAskedAt: integer('last_asked_at').notNull().default(now),
+    /** Set when the owner teaches the answer or dismisses it; a new question opens it again. */
+    resolvedAt: integer('resolved_at'),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (table) => [uniqueIndex('knowledge_gaps_business_key_idx').on(table.businessId, table.key)],
+)
+
 export type Business = typeof businesses.$inferSelect
 export type Availability = typeof availability.$inferSelect
 export type Franchise = typeof franchises.$inferSelect
@@ -229,4 +255,5 @@ export type Contact = typeof contacts.$inferSelect
 export type Message = typeof messages.$inferSelect
 export type Appointment = typeof appointments.$inferSelect
 export type WaSession = typeof waSessions.$inferSelect
+export type KnowledgeGap = typeof knowledgeGaps.$inferSelect
 export type WaStatus = WaSession['status']

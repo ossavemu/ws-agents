@@ -1,7 +1,7 @@
 ---
 import { formatPhone, isValidPhone, normalizePhone } from '@ws-agents/core/phone'
-import { businesses } from '@ws-agents/core/schema'
-import { eq } from 'drizzle-orm'
+import { businesses, knowledgeGaps } from '@ws-agents/core/schema'
+import { and, count, eq, isNull } from 'drizzle-orm'
 import Icon from '../../../components/Icon.astro'
 import AppShell from '../../../layouts/AppShell.astro'
 import { requireBusiness } from '../../../lib/roles.ts'
@@ -35,6 +35,12 @@ const ZONE_LABELS: Record<string, string> = {
   'Europe/Madrid': 'España',
 }
 const ZONES = Object.keys(ZONE_LABELS)
+
+const [gapCount] = await getDb()
+  .select({ value: count() })
+  .from(knowledgeGaps)
+  .where(and(eq(knowledgeGaps.businessId, business.id), isNull(knowledgeGaps.resolvedAt)))
+const openGaps = gapCount?.value ?? 0
 
 let notice = ''
 let tone: 'ok' | 'error' = 'ok'
@@ -75,6 +81,9 @@ if (Astro.request.method === 'POST') {
   <div class="stack">
     {notice && <p class="notice" data-tone={tone} role="status">{notice}</p>}
 
+    <a class="btn btn--prominent btn--block" href="/app/asistente/mejorar">
+      <Icon name="bot" size={20} />Mejorar a {business.assistantName}{openGaps > 0 && <span class="count-badge" aria-label={`${openGaps} preguntas sin respuesta`}>{openGaps}</span>}
+    </a>
     <a class="btn btn--tinted btn--block" href="/app/asistente/probar"><Icon name="message" size={20} />Probar a {business.assistantName}</a>
 
     <form method="post" class="list">
@@ -158,6 +167,16 @@ if (Astro.request.method === 'POST') {
 </AppShell>
 
 <style>
+  .count-badge {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 11px;
+    background: #ffffff;
+    color: var(--accent-text);
+    font: 700 var(--text-footnote) / 22px var(--font);
+    text-align: center;
+  }
   .tone-pill {
     display: inline-flex;
     align-items: center;

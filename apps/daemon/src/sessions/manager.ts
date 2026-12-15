@@ -1,9 +1,16 @@
 import { mkdir } from 'node:fs/promises'
-import type { SessionState, SimulateRequest, SimulateResponse } from '@ws-agents/core/daemon-api'
+import type {
+  CoachRequest,
+  CoachResponse,
+  SessionState,
+  SimulateRequest,
+  SimulateResponse,
+} from '@ws-agents/core/daemon-api'
 import type { Logger } from 'pino'
 import { accessOf } from '@ws-agents/core/access'
 import type { Business } from '@ws-agents/core/schema'
 import { Agent } from '../agent/agent.ts'
+import { runCoach } from '../agent/coach.ts'
 import type { AgentOptions } from '../agent/agent.ts'
 import type { ChatFn } from '../agent/llm.ts'
 import type { MediaReader } from '../agent/media.ts'
@@ -150,9 +157,24 @@ export class SessionManager {
               : 'En WhatsApp, el asistente dejaría de responder en ese chat. Agrega tu número personal en Asistente para recibir el aviso.',
           )
         },
+        gap: async (topic) => {
+          notes.push(
+            `En WhatsApp, «${topic}» quedaría en Mejorar como algo que tus clientes preguntan y no sé contestar.`,
+          )
+        },
       },
     )
     return { reply: result.text, model: result.model, notes }
+  }
+
+  /** The owner's coach: proposes changes to the assistant, with what customers asked and it could not answer. */
+  async coach(businessId: string, request: CoachRequest): Promise<CoachResponse> {
+    const business = await this.#store.business(businessId)
+    if (!business) {
+      throw new NotFoundError(`business ${businessId} not found`)
+    }
+    const gaps = await this.#store.openGaps(businessId)
+    return runCoach(this.#chat, { business, gaps, history: request.history, text: request.text })
   }
 
   subscribe(businessId: string, listener: Listener): () => void {

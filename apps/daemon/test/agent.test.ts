@@ -5,7 +5,15 @@ import { defaultWindows, zonedToUtc } from '@ws-agents/core/booking'
 import type { Db } from '@ws-agents/core/db'
 import { createDb, migrateDb } from '@ws-agents/core/db'
 import type { Business } from '@ws-agents/core/schema'
-import { appointments, availability, businesses, contacts, franchises, messages } from '@ws-agents/core/schema'
+import {
+  appointments,
+  availability,
+  businesses,
+  contacts,
+  franchises,
+  knowledgeGaps,
+  messages,
+} from '@ws-agents/core/schema'
 import { eq, sql } from 'drizzle-orm'
 import pino from 'pino'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,7 +47,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 async function setup(patch: Partial<Business> = {}, media?: MediaReader) {
-  for (const table of [messages, appointments, contacts, availability, businesses, franchises]) {
+  for (const table of [knowledgeGaps, messages, appointments, contacts, availability, businesses, franchises]) {
     await db.delete(table)
   }
   const business = fakeBusiness(patch)
@@ -127,6 +135,18 @@ describe('Agent', () => {
     // The incoming messages go once, as the last turn, not also in the history.
     expect(t.prompts[0]?.filter((message) => message.content.includes('hola'))).toHaveLength(1)
     expect(await t.authors()).toEqual(['customer', 'customer', 'assistant'])
+  })
+
+  it('notes what it could not answer for the owner, and never shows the tag', async () => {
+    const t = await setup()
+    t.replies.push('No tengo ese dato, el dueño te confirma. [[FALTA envíos a domicilio]]')
+    await t.say('¿hacen envíos?')
+    t.replies.push('Tampoco lo sé, te confirma el dueño. [[FALTA Envíos a Domicilio]]')
+    await t.say('¿y a la colonia Roma?')
+    expect(t.toCustomer()).toEqual(['No tengo ese dato, el dueño te confirma.', 'Tampoco lo sé, te confirma el dueño.'])
+    expect(await store.openGaps('biz-1')).toMatchObject([
+      { topic: 'envíos a domicilio', count: 2, question: '¿y a la colonia Roma?', resolvedAt: null },
+    ])
   })
 
   it('stays quiet when the assistant is off', async () => {
