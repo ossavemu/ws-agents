@@ -23,7 +23,7 @@ if (Astro.request.method === 'POST') {
     error = 'Escribe el nombre de tu negocio.'
     errorStep = 1
   } else if (values.ownerPhone && !isValidPhone(values.ownerPhone)) {
-    error = 'Escribe tu WhatsApp con el código del país, por ejemplo 57 300 000 0000.'
+    error = 'Escribe tu WhatsApp con el código del país, por ejemplo 52 55 1234 5678.'
     errorStep = 6
   } else {
     await createBusiness(owner, {
@@ -155,7 +155,7 @@ const has = (key: string) => Boolean(values[key]?.trim())
               )}
               {lesson.key === 'ownerPhone' && (
                 <>
-                  <input class="ob-input" id="ownerPhone" name="ownerPhone" type="tel" inputmode="tel" autocomplete="tel" value={values.ownerPhone} placeholder="57 300 000 0000" aria-label="Tu WhatsApp personal" aria-describedby="ownerPhone-hint" />
+                  <input class="ob-input" id="ownerPhone" name="ownerPhone" type="tel" inputmode="tel" autocomplete="tel" value={values.ownerPhone} placeholder="52 55 1234 5678" aria-label="Tu WhatsApp personal" aria-describedby="ownerPhone-hint" />
                   <p class="hint" id="ownerPhone-hint">Tu número propio, no el del negocio: con ese no te respondo como a un cliente.</p>
                 </>
               )}
@@ -721,7 +721,7 @@ const has = (key: string) => Boolean(values[key]?.trim())
       }
       if (key === 'ownerPhone' && !validPhone()) {
         const input = form.querySelector<HTMLInputElement>('#ownerPhone')!
-        input.setCustomValidity('Escribe tu WhatsApp con el código del país, por ejemplo 57 300 000 0000.')
+        input.setCustomValidity('Escribe tu WhatsApp con el código del país, por ejemplo 52 55 1234 5678.')
         input.reportValidity()
         return
       }

@@ -76,7 +76,7 @@ export function createApp(input: { manager: SessionManager; secret: string; logg
   app.post('/v1/sessions/:businessId/pairing-code', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Partial<PairingCodeRequest>
     if (!body.phone || !isValidPhone(body.phone)) {
-      return c.json({ error: 'Escribe el número con el código del país, por ejemplo 57 300 000 0000.' }, 400)
+      return c.json({ error: 'Escribe el número con el código del país, por ejemplo 52 55 1234 5678.' }, 400)
     }
     const code = await manager.pairingCode(c.req.param('businessId'), body.phone)
     return c.json({ code })
